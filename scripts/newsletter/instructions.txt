@@ -10,6 +10,9 @@ Commands:
 node scripts/newsletter/draftIssue.mjs
 node scripts/newsletter/draftIssue.mjs --week 2026-10-26
 node scripts/newsletter/memberPhotos.mjs
+node scripts/newsletter/cover.mjs november-23-27-2026
+
+the "week" of command is for the monday of the week you want. the cover.mjs is to set a cover photo on the left.
 
 Old beehiiv commands:
 
