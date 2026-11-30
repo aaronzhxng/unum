@@ -2144,10 +2144,12 @@ const FOLLOW_ON_CARD = [
 ];
 // The least space between icons; any more width spreads them further apart
 const FOLLOW_MIN_GAP = 10;
+// Space before the first icon and after the last
+const FOLLOW_INSET = 12;
 function FollowCard({ size }: { size: CardSize }) {
   const router = useRouter();
-  // The title sits on top and the icons run across the card's full width,
-  // evenly spaced, at 30px wherever they fit (as small as 18px on the
+  // The title sits on top and the icons run across the card, inset a little
+  // from its edges and evenly spaced, at 30px wherever they fit (as small as 18px on the
   // narrowest phones). A second row would make every slide taller, since
   // the carousel's cards share one height.
   const [rowWidth, setRowWidth] = useState(0);
@@ -2157,7 +2159,10 @@ function FollowCard({ size }: { size: CardSize }) {
         18,
         Math.min(
           30,
-          Math.floor((rowWidth - FOLLOW_MIN_GAP * (count - 1)) / count),
+          Math.floor(
+            (rowWidth - FOLLOW_INSET * 2 - FOLLOW_MIN_GAP * (count - 1)) /
+              count,
+          ),
         ),
       )
     : 30;
@@ -2181,24 +2186,18 @@ function FollowCard({ size }: { size: CardSize }) {
         ]}
         onLayout={size.onLayout}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Image
-            source={require("../../assets/app_icons/app_icon_ios.png")}
-            style={{ width: 22, height: 22, borderRadius: 6 }}
-          />
-          <Text
-            style={[PROMO_TITLE, { marginBottom: 0, flexShrink: 1 }]}
-            numberOfLines={1}
-          >
-            Follow Unum
-          </Text>
-        </View>
+        <Text style={[PROMO_TITLE, { marginBottom: 0 }]} numberOfLines={1}>
+          Follow our socials
+        </Text>
         <View
           onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
           style={{
             flexDirection: "row",
             justifyContent: "space-between",
             alignItems: "center",
+            // Room before the first icon and after the last, so the row
+            // doesn't run to the card's edges
+            paddingHorizontal: FOLLOW_INSET,
           }}
         >
           {SOCIAL_LINKS.filter((s) => FOLLOW_ON_CARD.includes(s.label))
