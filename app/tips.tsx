@@ -6,6 +6,7 @@ import React, { useEffect, useState } from "react";
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { styles as componentStyles } from "./global_styles/styles";
 import { getDb } from "./utils/database";
+import { SOCIAL_LINKS as SHARED_SOCIAL_LINKS } from "./data/socialLinks";
 
 const CREDITS_SECTIONS = [
   {
@@ -28,32 +29,9 @@ const CREDITS_SECTIONS = [
   },
 ];
 
+// Every account, then the website
 const SOCIAL_LINKS = [
-  {
-    label: "Instagram",
-    url: "https://www.instagram.com/unuminitiative/",
-    icon: require("../assets/social_icons/instagram.png"),
-  },
-  {
-    label: "X",
-    url: "https://x.com/unuminitiative",
-    icon: require("../assets/social_icons/x.png"),
-  },
-  {
-    label: "Threads",
-    url: "https://www.threads.com/@unuminitiative",
-    icon: require("../assets/social_icons/threads.png"),
-  },
-  {
-    label: "Bluesky",
-    url: "https://bsky.app/profile/unuminitiative.bsky.social",
-    icon: require("../assets/social_icons/bluesky.png"),
-  },
-  {
-    label: "LinkedIn",
-    url: "https://www.linkedin.com/company/unuminitiative",
-    icon: require("../assets/social_icons/linkedin.png"),
-  },
+  ...SHARED_SOCIAL_LINKS,
   {
     label: "Website",
     url: "https://unuminitiative.com/",

@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Mail,
   MoreVertical,
   Search,
 } from "lucide-react-native";
@@ -21,6 +22,7 @@ import {
   FlatList,
   Image,
   LayoutChangeEvent,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -30,6 +32,7 @@ import {
 } from "react-native";
 import DraggableFlatList from "react-native-draggable-flatlist";
 import { useTabBar } from "../context/TabBarContext";
+import { NEWSLETTER_SUBSCRIBE_URL, SOCIAL_LINKS } from "../data/socialLinks";
 import { useTour } from "../context/TourContext";
 import EditOptionsModal from "../global_components/EditOptionsModal";
 import ListSelection from "../global_components/ListSelection";
@@ -1624,6 +1627,19 @@ function HomeCarousel({
         description: bill.note,
       });
     }
+    // Last, an invitation to the newsletter and to follow Unum
+    if (showArticles) {
+      list.push({
+        key: "newsletter",
+        title: "Newsletter",
+        card: (size) => <NewsletterCard size={size} />,
+      });
+      list.push({
+        key: "follow",
+        title: "Follow us",
+        card: (size) => <FollowCard size={size} />,
+      });
+    }
     return list;
   }, [showArticles, featured, router]);
 
@@ -2038,6 +2054,131 @@ function FeaturedBillCard({
               {bill.latestAction}
             </Text>
           )}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+// The look the carousel's article cards share: light blue, an image on the
+// left, text on the right
+const PROMO_CARD = [
+  componentStyles.officialCard,
+  {
+    backgroundColor: "#E8F4FF",
+    borderWidth: 1,
+    borderColor: "#008CFF33",
+    shadowOpacity: 0,
+    elevation: 0,
+    marginBottom: 0,
+  },
+];
+const PROMO_SIDE = {
+  width: 64,
+  height: 50,
+  marginRight: 12,
+  flexShrink: 0,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const PROMO_TITLE = {
+  fontSize: 15,
+  fontWeight: "600" as const,
+  color: "#1a1a1a",
+  marginBottom: 4,
+};
+
+// Opens the newsletter's subscribe form on the website
+function NewsletterCard({ size }: { size: CardSize }) {
+  return (
+    <Pressable
+      onPress={() => Linking.openURL(NEWSLETTER_SUBSCRIBE_URL)}
+      accessibilityRole="link"
+      accessibilityLabel="Subscribe to Congress Weekly, our free newsletter"
+      style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.98 : 1 }] })}
+    >
+      <View
+        style={[PROMO_CARD, { minHeight: size.minHeight }]}
+        onLayout={size.onLayout}
+      >
+        <View style={PROMO_SIDE}>
+          <View
+            style={{
+              width: 50,
+              height: 50,
+              borderRadius: 25,
+              backgroundColor: "#008CFF",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Mail size={26} color="#fff" />
+          </View>
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={PROMO_TITLE} numberOfLines={2}>
+            Get Congress Weekly
+          </Text>
+          <Text
+            style={{ fontSize: 13, color: "#535353", lineHeight: 18 }}
+            numberOfLines={2}
+          >
+            What Congress did last week, in plain English. Free, every Monday.
+          </Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+// Each icon opens that account, in its own app when it's installed; the rest
+// of the card opens Tips & Resources, which lists every account
+const FOLLOW_ON_CARD = ["TikTok", "YouTube", "Instagram", "X", "Bluesky"];
+function FollowCard({ size }: { size: CardSize }) {
+  const router = useRouter();
+  return (
+    <Pressable
+      onPress={() => router.push("/tips" as any)}
+      accessibilityRole="button"
+      accessibilityLabel="Follow Unum on social media"
+      style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.98 : 1 }] })}
+    >
+      <View
+        style={[PROMO_CARD, { minHeight: size.minHeight }]}
+        onLayout={size.onLayout}
+      >
+        <View style={PROMO_SIDE}>
+          <Image
+            source={require("../../assets/app_icons/app_icon_ios.png")}
+            style={{ width: 50, height: 50, borderRadius: 12 }}
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={PROMO_TITLE} numberOfLines={2}>
+            Follow Unum
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {SOCIAL_LINKS.filter((s) => FOLLOW_ON_CARD.includes(s.label))
+              .sort(
+                (a, b) =>
+                  FOLLOW_ON_CARD.indexOf(a.label) -
+                  FOLLOW_ON_CARD.indexOf(b.label),
+              )
+              .map((s) => (
+                <Pressable
+                  key={s.label}
+                  onPress={() => Linking.openURL(s.url)}
+                  hitSlop={4}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Unum on ${s.label}`}
+                  style={({ pressed }) => ({
+                    transform: [{ scale: pressed ? 0.85 : 1 }],
+                  })}
+                >
+                  <Image source={s.icon} style={{ width: 30, height: 30 }} />
+                </Pressable>
+              ))}
+          </View>
         </View>
       </View>
     </Pressable>
