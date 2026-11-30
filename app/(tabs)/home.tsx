@@ -1636,7 +1636,7 @@ function HomeCarousel({
       });
       list.push({
         key: "follow",
-        title: "Follow us",
+        title: "Follow our socials",
         card: (size) => <FollowCard size={size} />,
       });
     }
@@ -2148,24 +2148,25 @@ const FOLLOW_MIN_GAP = 10;
 const FOLLOW_INSET = 12;
 function FollowCard({ size }: { size: CardSize }) {
   const router = useRouter();
-  // The title sits on top and the icons run across the card, inset a little
-  // from its edges and evenly spaced, at 30px wherever they fit (as small as 18px on the
-  // narrowest phones). A second row would make every slide taller, since
-  // the carousel's cards share one height.
+  // The slide's label above the card names it, so the card holds only the
+  // icons: one row across the card, inset a little from its edges, evenly
+  // spaced and centered top to bottom. They're as large as fits, up to 36px
+  // (as small as 18px on the narrowest phones). A second row would make every
+  // slide taller, since the carousel's cards share one height.
   const [rowWidth, setRowWidth] = useState(0);
   const count = FOLLOW_ON_CARD.length;
   const iconSize = rowWidth
     ? Math.max(
         18,
         Math.min(
-          30,
+          36,
           Math.floor(
             (rowWidth - FOLLOW_INSET * 2 - FOLLOW_MIN_GAP * (count - 1)) /
               count,
           ),
         ),
       )
-    : 30;
+    : 36;
   return (
     <Pressable
       onPress={() => router.push("/tips" as any)}
@@ -2181,21 +2182,10 @@ function FollowCard({ size }: { size: CardSize }) {
             flexDirection: "column",
             alignItems: "stretch",
             justifyContent: "center",
-            gap: 12,
           },
         ]}
         onLayout={size.onLayout}
       >
-        {/* Indented like the icons, so it lines up with the first one */}
-        <Text
-          style={[
-            PROMO_TITLE,
-            { marginBottom: 0, paddingHorizontal: FOLLOW_INSET },
-          ]}
-          numberOfLines={1}
-        >
-          Follow our socials
-        </Text>
         <View
           onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
           style={{
