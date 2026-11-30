@@ -2186,7 +2186,14 @@ function FollowCard({ size }: { size: CardSize }) {
         ]}
         onLayout={size.onLayout}
       >
-        <Text style={[PROMO_TITLE, { marginBottom: 0 }]} numberOfLines={1}>
+        {/* Indented like the icons, so it lines up with the first one */}
+        <Text
+          style={[
+            PROMO_TITLE,
+            { marginBottom: 0, paddingHorizontal: FOLLOW_INSET },
+          ]}
+          numberOfLines={1}
+        >
           Follow our socials
         </Text>
         <View
