@@ -11,6 +11,8 @@ export const LEGAL_NAME = "Unum Initiative Inc.";
 
 export const SOCIAL_LINKS = [
   { label: "Instagram", href: "https://www.instagram.com/unuminitiative/" },
+  { label: "TikTok", href: "https://www.tiktok.com/@unuminitiative" },
+  { label: "YouTube", href: "https://www.youtube.com/@unuminitiative" },
   { label: "X", href: "https://x.com/unuminitiative" },
   { label: "Threads", href: "https://www.threads.com/@unuminitiative" },
   { label: "Bluesky", href: "https://bsky.app/profile/unuminitiative.bsky.social" },
