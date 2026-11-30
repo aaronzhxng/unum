@@ -16,6 +16,8 @@
 //   recorded    your own recordings, one file per beat:
 //               social/video/recordings/<script>/1.m4a, 2.m4a, ... (m4a, mp3
 //               or wav; Voice Memos works). Silence at either end is trimmed.
+//               The end card uses recordings/outro.m4a, the standard
+//               sign-off, unless the video has its own file for that beat.
 //   elevenlabs  ElevenLabs text to speech. Needs ELEVENLABS_API_KEY and
 //               ELEVENLABS_VOICE_ID; gives exact word timings.
 //
@@ -256,7 +258,13 @@ async function voiceFor(beat, i, beats) {
 
   if (VOICE === "recorded") {
     const base = path.join(HERE, "recordings", name, String(i + 1));
-    const src = [".m4a", ".mp3", ".wav", ".aiff"].map((e) => base + e).find((f) => fs.existsSync(f));
+    // The sign-off is the same every week, so the end card falls back to one
+    // shared recording, recordings/outro.m4a, unless this video has its own
+    const shared = beat.outro ? path.join(HERE, "recordings", "outro") : null;
+    const src = [base, shared]
+      .filter(Boolean)
+      .flatMap((b) => [".m4a", ".mp3", ".wav", ".aiff"].map((e) => b + e))
+      .find((f) => fs.existsSync(f));
     if (!src) throw new Error(`No recording for beat ${i + 1}: expected ${base}.m4a (or .mp3, .wav)\n  "${beat.say}"`);
     // Cut to the speech, with a moment either side, then time the words
     const raw = path.join(dir, `${i + 1}-recorded-raw.wav`);

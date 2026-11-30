@@ -23,6 +23,15 @@ visuals and rendering again doesn't re-record it.
 Copy a script in `scripts/` and edit the beats. Each beat is one or two
 spoken sentences:
 
+Every weekly video's first line starts with "Last week in Congress," and its
+last line ends with "unuminitiative.com", written that way in the `say` line,
+so captions show viewers the site's exact address.
+
+The sign-off is recorded once, as `recordings/outro.m4a`: "Thanks for joining
+us at Congress Weekly. Check out our newsletter at unuminitiative.com." Keep
+the end card's `say` line exactly that, and there's no need to record it each
+week. To say something else, record that beat for the one video.
+
 | Field | What |
 |---|---|
 | `say` | The voiceover, which is also the captions. Keep the whole script to about 75 to 85 words. |

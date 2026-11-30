@@ -248,6 +248,18 @@
       "defense"
     ]
   },
+  "saratoga-monument": {
+    "file": "saratoga-monument.jpg",
+    "title": "Saratoga Monument",
+    "alt": "The tall stone Saratoga Monument, part of Saratoga National Historical Park in New York, against a pale sky.",
+    "credit": "National Archives",
+    "source": "https://commons.wikimedia.org/wiki/File:Lakes_to_Locks_Passage_-_The_Saratoga_Monument_-_NARA_-_7719949.jpg",
+    "tags": [
+      "history",
+      "Public Lands and Natural Resources",
+      "parks"
+    ]
+  },
   "schoolhouse": {
     "file": "schoolhouse.jpg",
     "title": "One-room schoolhouse",
@@ -306,6 +318,18 @@
       "Taxation",
       "Finance and Financial Sector",
       "washington"
+    ]
+  },
+  "va-medical-center": {
+    "file": "va-medical-center.jpg",
+    "title": "VA medical center",
+    "alt": "The Hunter Holmes McGuire VA Medical Center in Richmond, Virginia, a Department of Veterans Affairs hospital, with flags out front.",
+    "credit": null,
+    "source": "https://commons.wikimedia.org/wiki/File:Richmond_Veterans_Affairs_Medical_Center.jpg",
+    "tags": [
+      "veterans",
+      "Health",
+      "Armed Forces and National Security"
     ]
   },
   "walter-reed": {
