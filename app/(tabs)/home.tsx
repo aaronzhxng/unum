@@ -1631,7 +1631,7 @@ function HomeCarousel({
     if (showArticles) {
       list.push({
         key: "newsletter",
-        title: "Newsletter",
+        title: "Congress Weekly",
         card: (size) => <NewsletterCard size={size} />,
       });
       list.push({
@@ -2123,7 +2123,7 @@ function NewsletterCard({ size }: { size: CardSize }) {
             style={{ fontSize: 13, color: "#535353", lineHeight: 18 }}
             numberOfLines={2}
           >
-            Congress Weekly: what Congress did last week, in plain English.
+            What Congress did last week, in plain English.
           </Text>
         </View>
       </View>
