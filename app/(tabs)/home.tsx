@@ -2133,9 +2133,34 @@ function NewsletterCard({ size }: { size: CardSize }) {
 
 // Each icon opens that account, in its own app when it's installed; the rest
 // of the card opens Tips & Resources, which lists every account
-const FOLLOW_ON_CARD = ["TikTok", "YouTube", "Instagram", "X", "Bluesky"];
+const FOLLOW_ON_CARD = [
+  "TikTok",
+  "YouTube",
+  "Instagram",
+  "X",
+  "Threads",
+  "Bluesky",
+  "LinkedIn",
+];
+const FOLLOW_GAP = 8;
 function FollowCard({ size }: { size: CardSize }) {
   const router = useRouter();
+  // The icons share one row, sized to fit it: 30px where there's room, as
+  // small as 18px on the narrowest phones. A second row would make every slide
+  // taller, since the carousel's cards share one height.
+  const [rowWidth, setRowWidth] = useState(0);
+  const iconSize = rowWidth
+    ? Math.max(
+        18,
+        Math.min(
+          30,
+          Math.floor(
+            (rowWidth - FOLLOW_GAP * (FOLLOW_ON_CARD.length - 1)) /
+              FOLLOW_ON_CARD.length,
+          ),
+        ),
+      )
+    : 30;
   return (
     <Pressable
       onPress={() => router.push("/tips" as any)}
@@ -2157,7 +2182,10 @@ function FollowCard({ size }: { size: CardSize }) {
           <Text style={PROMO_TITLE} numberOfLines={2}>
             Follow Unum
           </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <View
+            onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+            style={{ flexDirection: "row", gap: FOLLOW_GAP }}
+          >
             {SOCIAL_LINKS.filter((s) => FOLLOW_ON_CARD.includes(s.label))
               .sort(
                 (a, b) =>
@@ -2175,7 +2203,10 @@ function FollowCard({ size }: { size: CardSize }) {
                     transform: [{ scale: pressed ? 0.85 : 1 }],
                   })}
                 >
-                  <Image source={s.icon} style={{ width: 30, height: 30 }} />
+                  <Image
+                    source={s.icon}
+                    style={{ width: iconSize, height: iconSize }}
+                  />
                 </Pressable>
               ))}
           </View>
