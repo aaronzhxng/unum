@@ -2142,22 +2142,22 @@ const FOLLOW_ON_CARD = [
   "Bluesky",
   "LinkedIn",
 ];
-const FOLLOW_GAP = 8;
+// The least space between icons; any more width spreads them further apart
+const FOLLOW_MIN_GAP = 10;
 function FollowCard({ size }: { size: CardSize }) {
   const router = useRouter();
-  // The icons share one row, sized to fit it: 30px where there's room, as
-  // small as 18px on the narrowest phones. A second row would make every slide
-  // taller, since the carousel's cards share one height.
+  // The title sits on top and the icons run across the card's full width,
+  // evenly spaced, at 30px wherever they fit (as small as 18px on the
+  // narrowest phones). A second row would make every slide taller, since
+  // the carousel's cards share one height.
   const [rowWidth, setRowWidth] = useState(0);
+  const count = FOLLOW_ON_CARD.length;
   const iconSize = rowWidth
     ? Math.max(
         18,
         Math.min(
           30,
-          Math.floor(
-            (rowWidth - FOLLOW_GAP * (FOLLOW_ON_CARD.length - 1)) /
-              FOLLOW_ON_CARD.length,
-          ),
+          Math.floor((rowWidth - FOLLOW_MIN_GAP * (count - 1)) / count),
         ),
       )
     : 30;
@@ -2169,47 +2169,62 @@ function FollowCard({ size }: { size: CardSize }) {
       style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.98 : 1 }] })}
     >
       <View
-        style={[PROMO_CARD, { minHeight: size.minHeight }]}
+        style={[
+          PROMO_CARD,
+          {
+            minHeight: size.minHeight,
+            flexDirection: "column",
+            alignItems: "stretch",
+            justifyContent: "center",
+            gap: 12,
+          },
+        ]}
         onLayout={size.onLayout}
       >
-        <View style={PROMO_SIDE}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Image
             source={require("../../assets/app_icons/app_icon_ios.png")}
-            style={{ width: 50, height: 50, borderRadius: 12 }}
+            style={{ width: 22, height: 22, borderRadius: 6 }}
           />
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={PROMO_TITLE} numberOfLines={2}>
+          <Text
+            style={[PROMO_TITLE, { marginBottom: 0, flexShrink: 1 }]}
+            numberOfLines={1}
+          >
             Follow Unum
           </Text>
-          <View
-            onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
-            style={{ flexDirection: "row", gap: FOLLOW_GAP }}
-          >
-            {SOCIAL_LINKS.filter((s) => FOLLOW_ON_CARD.includes(s.label))
-              .sort(
-                (a, b) =>
-                  FOLLOW_ON_CARD.indexOf(a.label) -
-                  FOLLOW_ON_CARD.indexOf(b.label),
-              )
-              .map((s) => (
-                <Pressable
-                  key={s.label}
-                  onPress={() => Linking.openURL(s.url)}
-                  hitSlop={4}
-                  accessibilityRole="link"
-                  accessibilityLabel={`Unum on ${s.label}`}
-                  style={({ pressed }) => ({
-                    transform: [{ scale: pressed ? 0.85 : 1 }],
-                  })}
-                >
-                  <Image
-                    source={s.icon}
-                    style={{ width: iconSize, height: iconSize }}
-                  />
-                </Pressable>
-              ))}
-          </View>
+        </View>
+        <View
+          onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          {SOCIAL_LINKS.filter((s) => FOLLOW_ON_CARD.includes(s.label))
+            .sort(
+              (a, b) =>
+                FOLLOW_ON_CARD.indexOf(a.label) -
+                FOLLOW_ON_CARD.indexOf(b.label),
+            )
+            .map((s) => (
+              <Pressable
+                key={s.label}
+                onPress={() => Linking.openURL(s.url)}
+                hitSlop={6}
+                accessibilityRole="link"
+                accessibilityLabel={`Unum on ${s.label}`}
+                style={({ pressed }) => ({
+                  transform: [{ scale: pressed ? 0.85 : 1 }],
+                })}
+              >
+                <Image
+                  source={s.icon}
+                  style={{ width: iconSize, height: iconSize }}
+                  resizeMode="contain"
+                />
+              </Pressable>
+            ))}
         </View>
       </View>
     </Pressable>
