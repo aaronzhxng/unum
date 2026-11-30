@@ -319,7 +319,38 @@ export function committeeTrail(committees, w) {
 }
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+// Summaries the bills had in earlier issues, so a bill reads the same each
+// time it appears (often an edited or White House summary rather than
+// Congress.gov's). The latest issue wins; the issue being drafted is skipped.
+let PRIOR = new Map();
+function priorSummaries(skip) {
+  const found = new Map();
+  const files = fs
+    .readdirSync(ISSUES)
+    .filter((f) => f.endsWith(".md") && path.join(ISSUES, f) !== skip)
+    .map((f) => ({ f, text: fs.readFileSync(path.join(ISSUES, f), "utf8") }))
+    .map((x) => ({ ...x, date: x.text.match(/^date: (\S+)/m)?.[1] || "" }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  for (const { f, text } of files) {
+    let id = null;
+    for (const line of text.split(/\r?\n/)) {
+      const idMatch = line.match(/^\s+- id: (\w+)\s*$/);
+      if (idMatch) id = idMatch[1];
+      const sum = line.match(/^\s+summary: (".*")\s*$/);
+      if (id && sum) {
+        try {
+          const s = JSON.parse(sum[1]);
+          if (!s.startsWith("TODO")) found.set(id, { summary: s, from: f.replace(/\.md$/, "") });
+        } catch {}
+        id = null;
+      }
+    }
+  }
+  return found;
+}
+
 function billYaml(b) {
+  const prior = PRIOR.get(b.id);
   const lines = [
     `      - id: ${b.id}`,
     `        title: ${q(b.title)}`,
@@ -327,7 +358,8 @@ function billYaml(b) {
     `        sponsor: ${q(b.sponsor)}`,
     b.sponsorId && `        sponsorId: ${b.sponsorId}`,
     b.when && `        when: { label: ${q(b.when.label)}, date: ${b.when.date} }`,
-    `        summary: ${q(b.summary || "TODO: no official summary yet; write one from the bill text")}`,
+    prior && `        # Summary from ${prior.from}; update it only if the bill changed notably`,
+    `        summary: ${q(prior?.summary || b.summary || "TODO: no official summary yet; write one from the bill text")}`,
     ...(b.committeeList?.length > 1 ? [`        committees:`, ...b.committeeList.map((c) => `          - { name: ${q(c.name)}, status: ${c.status}, date: ${c.date} }`)] : []),
     `        stages:`,
     ...b.stages.map((s) => `          - { label: ${q(s.label)}, status: ${s.status} }`),
@@ -343,6 +375,7 @@ async function main() {
   const w = weekOf(arg("week") || lastMonday());
   const outFile = arg("out") ? path.resolve(arg("out")) : path.join(ISSUES, `${w.slug}.md`);
   if (fs.existsSync(outFile) && !process.argv.includes("--force")) throw new Error(`${outFile} exists; pass --force to replace it`);
+  PRIOR = priorSummaries(outFile);
   console.log(`Drafting ${w.week} (${w.start} to ${w.end}), going out ${w.send}`);
 
   // Any bill with an action in the week was updated since it began and has
