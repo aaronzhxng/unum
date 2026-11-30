@@ -6,7 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Mail,
+  Newspaper,
   MoreVertical,
   Search,
 } from "lucide-react-native";
@@ -2112,18 +2112,18 @@ function NewsletterCard({ size }: { size: CardSize }) {
               justifyContent: "center",
             }}
           >
-            <Mail size={26} color="#fff" />
+            <Newspaper size={26} color="#fff" />
           </View>
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={PROMO_TITLE} numberOfLines={2}>
-            Get Congress Weekly
+            Free newsletter, every Monday
           </Text>
           <Text
             style={{ fontSize: 13, color: "#535353", lineHeight: 18 }}
             numberOfLines={2}
           >
-            What Congress did last week, in plain English. Free, every Monday.
+            Congress Weekly: what Congress did last week, in plain English.
           </Text>
         </View>
       </View>
