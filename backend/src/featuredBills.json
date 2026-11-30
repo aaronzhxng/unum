@@ -1,14 +1,14 @@
 {
-  "weekOf": "2026-11-23",
-  "weekEnd": "2026-11-29",
+  "weekOf": "2026-11-30",
+  "weekEnd": "2026-12-6",
   "bills": [
     {
-      "billId": "hr2347",
-      "note": "This bill speeds up federal environmental reviews and limits lawsuits against approved projects, and eases approval of power lines, geothermal, hydropower, and offshore energy projects."
+      "billId": "hr2302",
+      "note": "This bill takes approximately 204.14 acres of specified lands in El Dorado County, California, into trust for the benefit of the Shingle Springs Band of Miwok Indians."
     },
     {
-      "billId": "hconres93",
-      "note": "This concurrent resolution directs the President to remove U.S. Armed Forces from hostilities against Iran."
+      "billId": "hr7834",
+      "note": "This bill limits the civil & criminal liability of vendors that contract with law enforcement to provide services for storing, maintaining, and processing child sexual abuse material (CSAM) in investigations."
     }
   ]
 }
