@@ -2,6 +2,7 @@
 // The frame of every email: the logo and links on top, a white card for the
 // content, and the unsubscribe footer.
 import { C, FONT, ORIGIN, phoneRules } from "../emailTheme.mjs";
+import { SOCIAL_LINKS } from "../site.mjs";
 
 interface Link {
   label: string;
@@ -23,6 +24,10 @@ const homeUrl = `${ORIGIN}/`;
 const headerLinks = links
   .map((item) => `<a class="header-link" target="_blank" rel="noopener" href="${item.href}" style="color:${C.blue};text-decoration:none;white-space:nowrap">${item.label.replaceAll(" ", "&nbsp;")}</a>`)
   .join('<span style="padding:0 7px">|</span>');
+// Every account, as plain links, which every mail app shows the same way
+const followLinks = SOCIAL_LINKS
+  .map((item) => `<a target="_blank" rel="noopener" href="${item.href}" style="color:${C.faint};white-space:nowrap">${item.label}</a>`)
+  .join(" · ");
 const footerStart = footerLinks
   .map((item) => `<a target="_blank" rel="noopener" href="${item.href}" style="color:${C.faint}">${item.label}</a> · `)
   .join("");
@@ -61,6 +66,7 @@ const footerStart = footerLinks
             </tr>
             <tr>
               <td style={`padding:24px 8px;font-size:12px;line-height:1.6;color:${C.faint};text-align:center`}>
+                Follow Unum: <Fragment set:html={followLinks} /><br />
                 <Fragment set:html={footerStart} />
                 <a target="_blank" rel="noopener" href="{{unsubscribe_url}}" style={`color:${C.faint}`}>Unsubscribe</a><br />
                 You are getting this because you subscribed to Congress Weekly at unuminitiative.com.<br />
