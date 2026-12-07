@@ -378,5 +378,42 @@
       "Agriculture and Food",
       "Environmental Protection"
     ]
+  },
+  "doj-library": {
+    "file": "doj-library.jpg",
+    "title": "Justice Department library",
+    "alt": "Rows of wooden bookshelves in the main library of the Robert F. Kennedy Department of Justice Building in Washington, D.C.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2010718995/",
+    "tags": [
+      "Law",
+      "Crime and Law Enforcement",
+      "courts",
+      "washington"
+    ]
+  },
+  "power-lines-texas": {
+    "file": "power-lines-texas.jpg",
+    "title": "Power lines in East Texas, tall",
+    "alt": "High-voltage transmission towers and lines crossing a field in Van Zandt County, Texas, under a blue sky.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2014633382/",
+    "tags": [
+      "Energy",
+      "infrastructure",
+      "Environmental Protection"
+    ]
+  },
+  "power-lines-alabama": {
+    "file": "power-lines-alabama.jpg",
+    "title": "Power lines over a field in Alabama",
+    "alt": "Two rows of high-voltage transmission towers over a planted field near Athens, Alabama, under storm clouds.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2010640849/",
+    "tags": [
+      "Energy",
+      "infrastructure",
+      "Agriculture and Food"
+    ]
   }
 }

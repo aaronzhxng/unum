@@ -80,10 +80,15 @@ export async function api(route, params = {}) {
   const url = new URL(`https://api.congress.gov/v3${route}`);
   for (const [k, v] of Object.entries({ format: "json", ...params })) url.searchParams.set(k, v);
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers: { "X-Api-Key": KEY } });
-    if (res.ok) return res.json();
-    if ((res.status === 429 || res.status >= 500) && attempt < 4) {
-      await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+    // A stalled connection gets 30 seconds, then a retry, rather than hanging
+    // the whole draft
+    const res = await fetch(url, { headers: { "X-Api-Key": KEY }, signal: AbortSignal.timeout(30000) }).catch((e) => {
+      if (attempt < 6) return null;
+      throw new Error(`Congress.gov didn't respond for ${route} (${e.message})`);
+    });
+    if (res?.ok) return res.json();
+    if (!res || ((res.status === 429 || res.status >= 500) && attempt < 6)) {
+      await new Promise((r) => setTimeout(r, 5000 * 2 ** attempt));
       continue;
     }
     throw new Error(`Congress.gov ${res.status} for ${route}`);
@@ -349,8 +354,50 @@ function priorSummaries(skip) {
   return found;
 }
 
+// The White House's one-line descriptions of the bills the President signed,
+// from its "Congressional Bills ... Signed into Law" statements. They're often
+// clearer than Congress.gov's, so signed bills use them. Each statement lists
+// bills as `H.R. 2302, the "Name," which takes ...;`, which becomes "This bill
+// takes ...". Reads the Briefings & Statements feed back to the week's start.
+let WHITE_HOUSE = new Map();
+const WH_FEED = "https://www.whitehouse.gov/briefings-statements/feed/";
+const WH_TYPES = { "H.R.": "hr", "S.": "s", "H.J.Res.": "hjres", "S.J.Res.": "sjres" };
+const decode = (s) =>
+  s
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n))
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+async function whiteHouseSummaries(w) {
+  const found = new Map();
+  for (let page = 1; page <= 5; page++) {
+    const res = await fetch(page === 1 ? WH_FEED : `${WH_FEED}?paged=${page}`, { headers: { "User-Agent": "Mozilla/5.0 (newsletter draft)" } });
+    if (!res.ok) break;
+    const items = (await res.text()).split("<item>").slice(1);
+    if (!items.length) break;
+    let oldest = "9999";
+    for (const item of items) {
+      const posted = new Date(item.match(/<pubDate>([^<]+)/)?.[1] || 0).toISOString().slice(0, 10);
+      oldest = posted < oldest ? posted : oldest;
+      if (!/Signed into Law/i.test(item.match(/<title>([^<]*)/)?.[1] || "")) continue;
+      const body = decode((item.match(/<content:encoded><!\[CDATA\[([\s\S]*?)\]\]>/)?.[1] || "").replace(/<[^>]+>/g, "\n"));
+      for (const line of body.split("\n").map((l) => l.replace(/\s+/g, " ").trim())) {
+        const m = line.match(/^(H\.R\.|S\.|H\.J\.Res\.|S\.J\.Res\.) (\d+),.*?\bwhich (.+?)(?:;| and|\.)*$/);
+        if (!m) continue;
+        const kind = WH_TYPES[m[1]].endsWith("jres") ? "joint resolution" : "bill";
+        found.set(`${WH_TYPES[m[1]]}${m[2]}`, { summary: `This ${kind} ${m[3]}.`, date: posted });
+      }
+    }
+    if (oldest < w.start) break;
+  }
+  return found;
+}
+
 function billYaml(b) {
-  const prior = PRIOR.get(b.id);
+  const wh = b.when?.label === "Signed into law" ? WHITE_HOUSE.get(b.id) : null;
+  const prior = wh ? null : PRIOR.get(b.id);
   const lines = [
     `      - id: ${b.id}`,
     `        title: ${q(b.title)}`,
@@ -358,8 +405,10 @@ function billYaml(b) {
     `        sponsor: ${q(b.sponsor)}`,
     b.sponsorId && `        sponsorId: ${b.sponsorId}`,
     b.when && `        when: { label: ${q(b.when.label)}, date: ${b.when.date} }`,
+    wh && `        # From the White House's signing statement`,
+    b.when?.label === "Signed into law" && !wh && `        # No White House statement found; check whitehouse.gov for its description`,
     prior && `        # Summary from ${prior.from}; update it only if the bill changed notably`,
-    `        summary: ${q(prior?.summary || b.summary || "TODO: no official summary yet; write one from the bill text")}`,
+    `        summary: ${q(wh?.summary || prior?.summary || b.summary || "TODO: no official summary yet; write one from the bill text")}`,
     ...(b.committeeList?.length > 1 ? [`        committees:`, ...b.committeeList.map((c) => `          - { name: ${q(c.name)}, status: ${c.status}, date: ${c.date} }`)] : []),
     `        stages:`,
     ...b.stages.map((s) => `          - { label: ${q(s.label)}, status: ${s.status} }`),
@@ -377,6 +426,11 @@ async function main() {
   if (fs.existsSync(outFile) && !process.argv.includes("--force")) throw new Error(`${outFile} exists; pass --force to replace it`);
   PRIOR = priorSummaries(outFile);
   console.log(`Drafting ${w.week} (${w.start} to ${w.end}), going out ${w.send}`);
+  WHITE_HOUSE = await whiteHouseSummaries(w).catch((e) => {
+    console.log(`  couldn't read the White House statements (${e.message}); signed bills keep their usual summaries`);
+    return new Map();
+  });
+  console.log(`  ${WHITE_HOUSE.size} White House bill descriptions found`);
 
   // Any bill with an action in the week was updated since it began and has
   // its latest action on or after the first day
@@ -417,8 +471,9 @@ async function main() {
   };
   console.log(`  ${JSON.stringify(stats)}`);
 
-  // The closest final vote of the week leads the issue
-  const voted = [...byId.values()].filter((b) => b.v.length).sort((a, b) => Math.abs(a.v[0].yea - a.v[0].nay) - Math.abs(b.v[0].yea - b.v[0].nay));
+  // The closest final vote of the week leads the issue. Simple resolutions
+  // are left out, since they're mostly the House's rules for debating a bill.
+  const voted = [...byId.values()].filter((b) => b.v.length && !/^(h|s)res$/.test(b.f.type)).sort((a, b) => Math.abs(a.v[0].yea - a.v[0].nay) - Math.abs(b.v[0].yea - b.v[0].nay));
   const bigVote = voted[0]?.id;
   const without = (ids) => ids.filter((id) => id !== bigVote);
   const CAP = 5;

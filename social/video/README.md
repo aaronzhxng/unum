@@ -1,5 +1,9 @@
 # Narrated videos
 
+For on-camera explainers, with you in front of the bookshelf, see
+[TALKING-HEAD.md](TALKING-HEAD.md) and `talk.mjs`. This page covers the
+voiceover-over-photos videos.
+
 Short vertical videos (1080 × 1920, about 30 seconds) for TikTok, Reels and
 Shorts: a still photo of Washington or a member behind each line, with a slow
 push-in, bold text, a data card, a voiceover and word-by-word captions.
