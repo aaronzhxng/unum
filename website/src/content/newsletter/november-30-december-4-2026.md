@@ -1,5 +1,4 @@
 ---
-draft: true
 week: November 30–December 4
 date: 2026-12-07
 headline: "BAAJA becomes law"
