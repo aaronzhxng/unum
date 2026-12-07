@@ -279,7 +279,12 @@ function summaryText(summaries) {
     .map((p) => p.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim())
     .filter(Boolean);
   let text = paras.find((p) => /^This (bill|act|resolution|joint resolution|concurrent resolution)\b/.test(p)) || paras[1] || paras[0];
-  if (text.length > 420) text = text.match(/^(.+?\.\s.+?\.)(\s|$)/)?.[1] || text.slice(0, 400);
+  // Sentences end at a period (or ".)") followed by a capital, so "e.g." and
+  // "U.S." don't count; if there's no second sentence, keep the first whole
+  if (text.length > 420) {
+    const ends = [...text.matchAll(/(?<!\b[A-Z]\.[A-Z]|\b(?:Sec|No|St|Dr|Mr|Ms|Mrs|Jr|Inc|Co|Gen|Gov|Sen|Rep))\.\)?(?=\s+[A-Z(]|$)/g)].map((m) => m.index + m[0].length);
+    text = text.slice(0, ends[1] ?? ends[0] ?? text.length);
+  }
   return text;
 }
 

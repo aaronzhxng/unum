@@ -2,7 +2,7 @@
 draft: true
 week: November 30–December 4
 date: 2026-12-07
-headline: "A permitting overhaul becomes law, and the House votes 419–4 on a second Epstein files bill"
+headline: "BAAJA becomes law"
 description: "The President signed a bipartisan law to speed up permits for power lines and energy projects, along with five smaller bills, and Congress sent him eight more, including the Epstein Files Transparency Act II."
 cover:
   src: "/newsletter/covers/november-30-december-4-2026.jpg"
@@ -378,7 +378,7 @@ sections:
         sponsor: "Rep. Tracey Mann (R-KS-1)"
         sponsorId: M000871
         when: { label: "Passed the House", date: 2026-11-30 }
-        summary: "This bill requires the Federal Bureau of Investigation to provide criminal history record information to a state occupational or professional licensing authority for the purpose of conducting background checks on individuals seeking a license to practice in an interstate compact member state. (Such interstate compacts are agreements between states that streamline the process for someone with an oc"
+        summary: "This bill requires the Federal Bureau of Investigation to provide criminal history record information to a state occupational or professional licensing authority for the purpose of conducting background checks on individuals seeking a license to practice in an interstate compact member state. (Such interstate compacts are agreements between states that streamline the process for someone with an occupational or professional license in one state to practice within other compact states.)"
         committees:
           - { name: "House Education and Workforce Committee", status: reported, date: 2026-09-28 }
           - { name: "House Judiciary Committee", status: discharged, date: 2026-09-28 }
