@@ -1,7 +1,8 @@
 # Talking-head explainers
 
 How on-camera explainers like Tony Vanderhoef's or Mo Bitar's are built, and
-how `talk.mjs` makes ours. These are 60 to 90 seconds, with you in front of
+how `talk.mjs` makes ours. These run from 60 seconds to about two and a half
+minutes (TikTok, Reels and Shorts all allow up to 3), with you in front of
 the bookshelf. Photos, bill text, votes and callouts cut in and pop up as
 you talk.
 
@@ -12,11 +13,11 @@ video, about 200 to 230 words at a natural talking pace.
 
 | Part | Time | What it does | Ours |
 |---|---|---|---|
-| Hook | 0–3s | One line that says why to keep watching. Lead with the surprising number or twist, and put it on screen as a callout. | "Congress just voted 419 to 4 on a second Epstein files bill." |
-| Promise | 3–5s | Tell them what they'll get. | "Here's what it actually does." |
+| Hook | 0–3s | One line that says why to keep watching. Lead with the surprising number or twist, and put it on screen as a callout. | "Let's talk about Congress's Epstein bill. Congress just voted 419 to 4 on a second Epstein files bill." |
+| Promise | 3–5s | Tell them what they'll get. | Folded into the hook: "Let's talk about…" tells them what's coming |
 | Context | 5–20s | Just enough background to follow along, usually over a cutaway. | The 2025 law and its 30-day deadline |
 | The substance | 20–55s | Three or four plain points, one idea per beat, each with its own visual. | Who can sue, no privileges, unredacted access, penalties |
-| Both sides | 55–62s | What supporters and critics say, attributed, side by side. Leave it out when nobody really opposes the bill. | Supporters vs. environmental groups |
+| Both sides | 55–62s | What supporters and critics say, attributed, side by side. Leave it out when nobody really opposes the bill. | None for H.R. 185 (it passed 419–4); for BAAJA, supporters vs. environmental groups and the Democratic split |
 | The vote and what's next | 62–72s | The numbers and the next step. Viewers like knowing where it stands. | 419–4, unanimous consent, 10 days to sign |
 | Sign-off | last 3–5s | One line and the end card. | "We explain bills like this every week." |
 
@@ -59,9 +60,16 @@ and nonpartisan as the newsletter's.
 - **Sound matters most.** A clip-on mic makes the biggest difference. Without
   one, record close to the phone in a room with soft furnishings (the
   bookshelf helps).
-- **One clip per beat,** named `1.mp4`, `2.mp4`, … in
-  `social/video/footage/<script>/`. Each run writes `shotlist.txt`, which
-  lists every line you need to say and what's on screen during it. Read the
+- **One take, or one clip per beat.** Either record the whole script as
+  `take.mp4`, pausing about 2 seconds between beats, or record each beat as
+  `1.mp4`, `2.mp4`, …, all in `social/video/footage/<script>/`. A take is
+  cut at the pauses between beats, and `splits.txt` in the output folder
+  says where each cut fell. Keep restarts within a beat quick, so they
+  aren't mistaken for the break between beats. If the take doesn't have
+  enough long pauses, try `TAKE_GAP=0.7` (the shortest pause it counts,
+  1 second by default). To redo one beat, drop in just that numbered clip
+  next to the take. Each run writes `shotlist.txt`, just the numbered lines
+  to read and any delivery notes (what's on screen is in the script). Read the
   line a few times, then say it. It doesn't have to be word for word, but
   keep any word that something appears on, because the timings are tied to
   those words.

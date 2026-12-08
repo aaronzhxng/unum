@@ -1,13 +1,21 @@
 // Talking-head explainers: you on camera in front of the bookshelf, with
 // photos, bill text, votes and callouts cutting in and popping up as you
-// talk. 1080 x 1920, 60 to 90 seconds, for TikTok, Reels and Shorts.
+// talk. 1080 x 1920, up to about 2½ minutes, for TikTok, Reels and Shorts.
 //
 //   node social/video/talk.mjs hr185-epstein-files
 //
 // Each video is a script in talks/: a list of beats, where each beat is one
-// to three sentences you say in one take. Record each beat as its own clip:
+// to three sentences. Record each beat as its own clip:
 //
 //   social/video/footage/<script>/1.mp4, 2.mp4, ...   (mp4, mov or m4v)
+//
+// or the whole script in one take, pausing about 2 seconds between beats:
+//
+//   social/video/footage/<script>/take.mp4
+//
+// The take is cut into a clip per beat at those pauses (see splitTake), and
+// splits.txt in the output folder says where. A numbered clip next to the
+// take replaces that beat's piece of it, so one beat can be redone alone.
 //
 // Phone video works: vertical, 1080 x 1920 or larger, 30 fps. The clip's own
 // sound is the voice. Silence at the ends of each clip is cut, and so is any
@@ -37,7 +45,7 @@
 //
 // Output goes to unum-social-output/video/<script>/: the .mp4, cover.jpg (the
 // first frame), caption.txt (post text with photo credits) and shotlist.txt
-// (what to record for each clip and what's on screen while you say it).
+// (the lines to read, numbered by beat).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -221,11 +229,89 @@ function alignToPauses(words, t0, t1, pauses) {
 // length after cutting, the kept stretches of the clip (segs, with where each
 // lands in the cut), its frames and sound, and word timings. A beat with no
 // clip gets a stand-in of the right length.
-async function clipFor(beat, i) {
+const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".MP4", ".MOV", ".M4V"];
+const footageFile = (dir, base) =>
+  dir && fs.existsSync(dir) ? VIDEO_EXT.map((e) => path.join(dir, base + e)).find((f) => fs.existsSync(f)) : null;
+
+// One take of the whole script (take.mp4), cut into a clip per beat at the
+// pauses between beats. Of the pauses at least TAKE_GAP seconds long (default
+// 1), it picks the ones nearest where each beat should start, judged by word
+// counts, favoring longer pauses. Returns the folder holding 1.mp4, 2.mp4, …
+async function splitTake() {
+  const take = footageFile(FOOTAGE, "take");
+  if (!take) return null;
+  const stat = fs.statSync(take);
+  const GAP_MIN = Number(process.env.TAKE_GAP || 1);
+  const key = crypto.createHash("sha1").update(`${take}|${stat.size}|${stat.mtimeMs}|${GAP_MIN}|${beats.map((b) => b.say).join("|")}`).digest("hex").slice(0, 10);
+  const dir = path.join(OUT, `take-${key}`);
+  if (fs.existsSync(path.join(dir, "splits.txt"))) {
+    console.log(`  take.${take.split(".").pop()}: using the clips cut earlier (${path.relative(process.cwd(), dir)})`);
+    return dir;
+  }
+  console.log(`  take.${take.split(".").pop()}: finding the pauses between beats`);
+  const raw = path.join(OUT, "audio", `take-${key}.wav`);
+  await ff("-i", take, "-vn", "-ar", "48000", "-ac", "1", raw);
+  const len = await duration(raw);
+  const map = await speechMap(raw, len);
+  fs.rmSync(raw);
+
+  const n = beats.length;
+  const gaps = map.pauses.filter((p) => p.to - p.from >= GAP_MIN).map((p) => ({ ...p, mid: (p.from + p.to) / 2, len: p.to - p.from }));
+  if (gaps.length < n - 1)
+    throw new Error(
+      `take: the script has ${n} beats, so it needs ${n - 1} pauses of ${GAP_MIN}s or more between them, but the take has ${gaps.length}. ` +
+        `Pause a little longer between beats, try TAKE_GAP=0.7, or cut the take into 1.mp4, 2.mp4, … yourself.`,
+    );
+  // Where each beat should start if every word took the same time
+  const counts = beats.map((b) => b.say.split(/\s+/).filter(Boolean).length);
+  const total = counts.reduce((a, b) => a + b, 0);
+  let sum = 0;
+  const expected = counts.slice(0, -1).map((c) => map.start + ((sum += c) / total) * (map.end - map.start));
+  // Pick n-1 pauses in order, as close to those starts as possible; each
+  // second of pause is worth 3 seconds of distance
+  const cost = (k, g) => Math.abs(gaps[g].mid - expected[k]) - 3 * gaps[g].len;
+  const best = expected.map(() => gaps.map(() => Infinity));
+  const from = expected.map(() => gaps.map(() => -1));
+  for (let k = 0; k < n - 1; k++) {
+    for (let g = k; g < gaps.length - (n - 2 - k); g++) {
+      if (k === 0) best[0][g] = cost(0, g);
+      else
+        for (let h = k - 1; h < g; h++)
+          if (best[k - 1][h] + cost(k, g) < best[k][g]) {
+            best[k][g] = best[k - 1][h] + cost(k, g);
+            from[k][g] = h;
+          }
+    }
+  }
+  let g = best[n - 2].indexOf(Math.min(...best[n - 2]));
+  const picked = [];
+  for (let k = n - 2; k >= 0; k--) {
+    picked.unshift(gaps[g]);
+    g = from[k][g];
+  }
+
+  // Cut at the middle of each chosen pause
+  fs.mkdirSync(dir + "-tmp", { recursive: true });
+  const bounds = [0, ...picked.map((p) => p.mid), len];
+  const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+  const lines = [];
+  for (let i = 0; i < n; i++) {
+    const a = bounds[i], b = bounds[i + 1];
+    console.log(`  clip ${i + 1}: ${fmt(a)} to ${fmt(b)}`);
+    await ff("-ss", a.toFixed(3), "-i", take, "-t", (b - a).toFixed(3), "-c:v", "libx264", "-crf", "17", "-preset", "veryfast", "-c:a", "aac", "-b:a", "192k", path.join(dir + "-tmp", `${i + 1}.mp4`));
+    lines.push(`${i + 1}. ${fmt(a)} to ${fmt(b)}  "${beats[i].say.split(/\s+/).slice(0, 6).join(" ")}…"`);
+  }
+  fs.writeFileSync(path.join(dir + "-tmp", "splits.txt"), `Where ${path.basename(take)} was cut, one clip per beat:\n\n${lines.join("\n")}\n`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.renameSync(dir + "-tmp", dir);
+  return dir;
+}
+
+async function clipFor(beat, i, takeDir) {
   const words = beat.say.split(/\s+/).filter(Boolean);
-  const src = fs.existsSync(FOOTAGE)
-    ? [".mp4", ".mov", ".m4v", ".MP4", ".MOV"].map((e) => path.join(FOOTAGE, `${i + 1}${e}`)).find((f) => fs.existsSync(f))
-    : null;
+  // A numbered clip in the footage folder beats the take's clip, so one beat
+  // can be re-recorded on its own
+  const src = footageFile(FOOTAGE, `${i + 1}`) || footageFile(takeDir, `${i + 1}`);
   if (!src) {
     const dur = (words.length * 60) / WPM + 0.25;
     return { standIn: true, dur, words: estimate(words, dur - 0.15), cuts: [] };
@@ -290,8 +376,9 @@ async function clipFor(beat, i) {
 
 const beats = script.beats;
 console.log(`${name}`);
+const takeDir = await splitTake();
 const clips = [];
-for (let i = 0; i < beats.length; i++) clips.push(await clipFor(beats[i], i));
+for (let i = 0; i < beats.length; i++) clips.push(await clipFor(beats[i], i, takeDir));
 const standIns = clips.filter((c) => c.standIn).length;
 if (standIns) console.log(`  ${standIns} of ${beats.length} beats have no clip yet; using stand-ins at ${WPM} words a minute`);
 
@@ -379,7 +466,7 @@ const captions = chunks.map((c, k) => ({
 
 const secs = END.toFixed(1);
 const words = beats.reduce((n, b) => n + b.say.split(/\s+/).filter(Boolean).length, 0);
-console.log(`  ${secs}s, ${words} words${END > 92 ? " (aim for 90s or less)" : ""}`);
+console.log(`  ${secs}s, ${words} words${END > 155 ? " (aim for 2½ minutes or less)" : ""}`);
 
 // ---------------------------------------------------------------------------
 // Sound: the voice, a pop for each callout, a whoosh for each cutaway, music
@@ -766,6 +853,28 @@ window.ready = async () => {
 </script></body></html>`;
 
 // ---------------------------------------------------------------------------
+// The post text and the shot list (written first, so STILLS runs update them)
+// ---------------------------------------------------------------------------
+
+const oldCredits = JSON.parse(fs.readFileSync(path.join(PHOTOS, "credits.json"), "utf8"));
+const creditFor = (p) => (library[p] ? library[p].credit : oldCredits[p]);
+const usedPhotos = [...beats, ...beats.flatMap((b) => [...(b.then || []), ...(b.pops || [])])].map((x) => x.photo).filter(Boolean);
+const used = new Set(usedPhotos.map(creditFor).filter(Boolean));
+const credits = [used.size ? `Photos: ${[...used].join("; ")}.` : "", MUSIC ? MUSIC_CREDIT : ""].filter(Boolean).join("\n");
+fs.writeFileSync(path.join(OUT, "caption.txt"), [script.caption, credits].filter(Boolean).join("\n\n") + "\n");
+
+// What to read: just the lines, with any delivery notes. What's on screen
+// while you say them is in the script itself.
+const sheet = [
+  `${script.title || name}`,
+  "",
+  "In one take, pause about 2 seconds between numbered lines.",
+  "",
+  ...beats.flatMap((b, i) => [`${i + 1}. ${b.say}`, ...(b.note ? [`   [${b.note}]`] : []), ""]),
+].join("\n");
+fs.writeFileSync(path.join(OUT, "shotlist.txt"), sheet);
+
+// ---------------------------------------------------------------------------
 // Recording the frames
 // ---------------------------------------------------------------------------
 
@@ -820,35 +929,4 @@ try {
 }
 if (process.env.STILLS) process.exit(0);
 
-// ---------------------------------------------------------------------------
-// The post text and the shot list
-// ---------------------------------------------------------------------------
-
-const oldCredits = JSON.parse(fs.readFileSync(path.join(PHOTOS, "credits.json"), "utf8"));
-const creditFor = (p) => (library[p] ? library[p].credit : oldCredits[p]);
-const usedPhotos = [...beats, ...beats.flatMap((b) => [...(b.then || []), ...(b.pops || [])])].map((x) => x.photo).filter(Boolean);
-const used = new Set(usedPhotos.map(creditFor).filter(Boolean));
-const credits = [used.size ? `Photos: ${[...used].join("; ")}.` : "", MUSIC ? MUSIC_CREDIT : ""].filter(Boolean).join("\n");
-fs.writeFileSync(path.join(OUT, "caption.txt"), [script.caption, credits].filter(Boolean).join("\n\n") + "\n");
-
-const describe = (s) =>
-  s.shot === "face" ? "you, full screen" : s.shot === "outro" ? "end card" : `${s.shot === "split" ? "top half" : "cutaway"}: ${[s.head && s.head.replace(/\*/g, ""), s.card && `${s.card.type} card`, s.photo].filter(Boolean).join(", ")}`;
-const sheet = [
-  `${script.title || name}: what to record`,
-  "",
-  `One clip per beat, named 1.mp4, 2.mp4, ... in social/video/footage/${name}/.`,
-  "Vertical, eyes about 40% down from the top of the frame, chest up, bookshelf behind.",
-  "Leave a little room above your head: callouts pop up there.",
-  "Pauses longer than a breath are cut out, so retakes inside a clip are fine.",
-  "",
-  ...beats.flatMap((b, i) => [
-    `${i + 1}. (${clips[i].dur.toFixed(1)}s${clips[i].standIn ? ", estimated" : ""})${b.note ? `  [${b.note}]` : ""}`,
-    `   "${b.say}"`,
-    `   On screen: ${describe(shots.find((s) => s.beat === i))}`,
-    ...(b.then || []).map((c) => `   At "${c.at}": ${describe({ ...c, shot: c.outro ? "outro" : c.shot || "face" })}`),
-    ...(b.pops || []).map((p) => `   At "${p.at}": pops up ${p.text ? `"${p.text.replace(/\*/g, "")}"` : p.tag ? `[${p.tag}]` : p.photo ? `photo ${p.photo}` : `${p.card.type} card`}`),
-    "",
-  ]),
-].join("\n");
-fs.writeFileSync(path.join(OUT, "shotlist.txt"), sheet);
 console.log(`  ${path.relative(process.cwd(), outFile)}`);
