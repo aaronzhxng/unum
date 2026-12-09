@@ -1,14 +1,14 @@
 {
-  "weekOf": "2026-11-30",
-  "weekEnd": "2026-12-6",
+  "weekOf": "2026-12-7",
+  "weekEnd": "2026-12-13",
   "bills": [
     {
-      "billId": "hr2302",
-      "note": "This bill takes approximately 204.14 acres of specified lands in El Dorado County, California, into trust for the benefit of the Shingle Springs Band of Miwok Indians."
+      "billId": "hr2347",
+      "note": "This bill reforms the Federal permitting process by streamlining requirements, expands Federal authority over interstate electricity transmission, and expedites energy projects."
     },
     {
-      "billId": "hr7834",
-      "note": "This bill limits the civil & criminal liability of vendors that contract with law enforcement to provide services for storing, maintaining, and processing child sexual abuse material (CSAM) in investigations."
+      "billId": "hr2478",
+      "note": "This bill establishes procedures for delaying the redemption of certain securities if an investment company or agent believes that an older individual or an individual with certain impairments has been financially exploited."
     }
   ]
 }
