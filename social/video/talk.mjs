@@ -20,7 +20,7 @@
 // Phone video works: vertical, 1080 x 1920 or larger, 30 fps. The clip's own
 // sound is the voice. Silence at the ends of each clip is cut, and so is any
 // pause longer than CUT seconds inside it (default 0.4), so the video moves
-// without dead air. Every cut punches in or out a little, the way editors
+// without dead air. Each new beat punches in or out a little, the way editors
 // hide a jump cut.
 //
 // A beat with no clip yet gets a stand-in: a drawn bookshelf and a
@@ -39,9 +39,9 @@
 //   outro: true   the Congress Weekly end card, from the beat's start or
 //                 from a word
 //
-// MUSIC, MUSIC_LEVEL and the standard track work as in video.mjs, a little
-// quieter by default (-28 LUFS) since there's more talking. SFX=none leaves
-// out the pop and whoosh sounds.
+// MUSIC, MUSIC_LEVEL and the standard track work as in video.mjs, but
+// quieter (-32 LUFS, 18 below the voice) so a good mic stays crisp. SFX=none
+// leaves out the pop and whoosh sounds.
 //
 // Output goes to unum-social-output/video/<script>/: the .mp4, cover.jpg (the
 // first frame), caption.txt (post text with photo credits) and shotlist.txt
@@ -95,6 +95,26 @@ const FPS = 30;
 const W = 1080, H = 1920;
 const LEAD = 0.1, GAP = 0.06, TAIL = 1.6;
 const CUT = Number(process.env.CUT || 0.4);
+// FLIP=1 (or flip: true in the script) mirrors the footage left to right,
+// for a front camera that saves a mirror image
+const FLIP = process.env.FLIP ? process.env.FLIP !== "0" : Boolean(script.flip);
+// CROP_TOP=0.15 (or cropTop: 0.15 in the script) cuts that share of the
+// footage off the top, then zooms in to fill the frame again, trimming the
+// sides evenly
+// SPEED=1.1 (or speed: 1.1 in the script) plays the footage that much faster,
+// voice and picture together, without raising the pitch
+const SPEED = Number(process.env.SPEED || script.speed || 1);
+if (!(SPEED >= 0.5 && SPEED <= 2)) throw new Error("SPEED is a number from 0.5 to 2");
+const CROP_TOP = Math.min(0.5, Math.max(0, Number(process.env.CROP_TOP ?? script.cropTop ?? 0) || 0));
+// CONTRAST=-32 (or contrast: -32 in the script) lowers the footage's contrast
+// by that percentage, as a phone's editor does; it softens skin reddened by
+// harsh light. Positive numbers raise it.
+// cropLeft: 0.06 and cropRight: 0.06 (or CROP_LEFT, CROP_RIGHT) trim that
+// share off a side, as the finished video shows it (after any flip), to
+// center you when you sat off to one side
+const CROP_LEFT = Math.min(0.4, Math.max(0, Number(process.env.CROP_LEFT ?? script.cropLeft ?? 0) || 0));
+const CROP_RIGHT = Math.min(0.4, Math.max(0, Number(process.env.CROP_RIGHT ?? script.cropRight ?? 0) || 0));
+const CONTRAST = Math.min(100, Math.max(-100, Number(process.env.CONTRAST ?? script.contrast ?? 0) || 0));
 const WPM = Number(process.env.WPM || 175);
 const SFX = process.env.SFX !== "none";
 const STANDARD = path.join(OUTPUT_ROOT, "music", "standard.mp3");
@@ -171,8 +191,28 @@ async function speechMap(file, dur) {
   ]);
   const rms = [...err.matchAll(/RMS_level=(-?[\d.]+|-inf)/g)].map((m) => (m[1] === "-inf" ? -120 : Number(m[1])));
   if (!rms.length) return { start: 0, end: dur, pauses: [] };
-  const quietBelow = Math.max(...rms) - 17;
+  // Silence is judged against the room as well as the voice: anything 8 dB
+  // over the room's background counts as sound, unless that's more than 32 dB
+  // under the loudest speech. Soft word endings ("…dot com") stay in.
+  const peak = Math.max(...rms);
+  const heard = rms.filter((r) => r > -119).sort((a, b) => a - b);
+  const room = heard.length ? heard[Math.floor(heard.length * 0.1)] : -90;
+  const quietBelow = Math.max(room + 8, peak - 32);
   const loud = rms.map((r) => r >= quietBelow);
+  // Breaths: a short burst (0.6s or less) with silence either side that never
+  // gets within 20 dB of the loudest speech counts as quiet, so it's trimmed
+  // off the ends and cut out of pauses like silence. BREATHS=keep turns it off.
+  if (process.env.BREATHS !== "keep") {
+    const speechLevel = peak - 20;
+    for (let k = 0; k < loud.length; ) {
+      if (!loud[k]) { k++; continue; }
+      let e = k;
+      while (e < loud.length && loud[e]) e++;
+      const quietAround = [1, 2, 3].every((d) => (k - d < 0 || !loud[k - d]) && (e + d - 1 >= loud.length || !loud[e + d - 1]));
+      if (quietAround && (e - k) * STEP <= 0.6 && Math.max(...rms.slice(k, e)) < speechLevel) loud.fill(false, k, e);
+      k = e;
+    }
+  }
   const firstLoud = loud.indexOf(true), lastLoud = loud.lastIndexOf(true);
   if (firstLoud < 0) return { start: 0, end: dur, pauses: [] };
   const start = firstLoud * STEP, end = Math.min(dur, (lastLoud + 1) * STEP);
@@ -311,21 +351,28 @@ async function clipFor(beat, i, takeDir) {
   const words = beat.say.split(/\s+/).filter(Boolean);
   // A numbered clip in the footage folder beats the take's clip, so one beat
   // can be re-recorded on its own
-  const src = footageFile(FOOTAGE, `${i + 1}`) || footageFile(takeDir, `${i + 1}`);
+  // clip: "hr2347-permitting/15" borrows another video's clip for a line
+  // they share, from social/video/footage
+  const src = beat.clip
+    ? footageFile(path.join(HERE, "footage", path.dirname(beat.clip)), path.basename(beat.clip))
+    : footageFile(FOOTAGE, `${i + 1}`) || footageFile(takeDir, `${i + 1}`);
+  if (beat.clip && !src) console.log(`  beat ${i + 1}: no clip ${beat.clip} yet in social/video/footage`);
   if (!src) {
     const dur = (words.length * 60) / WPM + 0.25;
     return { standIn: true, dur, words: estimate(words, dur - 0.15), cuts: [] };
   }
   const stat = fs.statSync(src);
-  const key = crypto.createHash("sha1").update(`${src}|${stat.size}|${stat.mtimeMs}|${CUT}`).digest("hex").slice(0, 10);
+  const key = crypto.createHash("sha1").update(`${src}|${stat.size}|${stat.mtimeMs}|${CUT}|${FLIP}|${CROP_TOP}|${CROP_LEFT}|${CROP_RIGHT}|${CONTRAST}|${process.env.BREATHS || ""}|speech4`).digest("hex").slice(0, 10);
   const frames = path.join(OUT, "frames", `${i + 1}-${key}`);
   const raw = path.join(OUT, "audio", `${i + 1}-${key}-raw.wav`);
   const cut = path.join(OUT, "audio", `${i + 1}-${key}.wav`);
-  const meta = path.join(OUT, "audio", `${i + 1}-${key}.json`);
+  // The timings depend on the line's words too, so a changed line is re-timed
+  const said = crypto.createHash("sha1").update(beat.say).digest("hex").slice(0, 6);
+  const meta = path.join(OUT, "audio", `${i + 1}-${key}-${said}.json`);
   if (!fs.existsSync(frames)) {
     console.log(`  clip ${i + 1}: frames`);
     fs.mkdirSync(frames + "-tmp", { recursive: true });
-    await ff("-i", src, "-vf", `fps=${FPS},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`, "-q:v", "3", path.join(frames + "-tmp", "%05d.jpg"));
+    await ff("-i", src, "-vf", `fps=${FPS},${FLIP ? "hflip," : ""}${CROP_TOP || CROP_LEFT || CROP_RIGHT ? `crop=iw*${1 - CROP_LEFT - CROP_RIGHT}:ih*${1 - CROP_TOP}:iw*${CROP_LEFT}:ih*${CROP_TOP},` : ""}${CONTRAST ? `eq=contrast=${(1 + CONTRAST / 100).toFixed(2)},` : ""}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`, "-q:v", "3", path.join(frames + "-tmp", "%05d.jpg"));
     fs.renameSync(frames + "-tmp", frames);
   }
   if (fs.existsSync(cut) && fs.existsSync(meta)) return { file: cut, frames, ...JSON.parse(fs.readFileSync(meta, "utf8")) };
@@ -341,7 +388,7 @@ async function clipFor(beat, i, takeDir) {
     segs.push({ from, to: p.from + 0.1 });
     from = p.to - 0.1;
   }
-  segs.push({ from, to: Math.min(rawDur, map.end + 0.15) });
+  segs.push({ from, to: Math.min(rawDur, map.end + 0.25) });
   let at = 0;
   for (const s of segs) {
     s.out = at;
@@ -376,9 +423,56 @@ async function clipFor(beat, i, takeDir) {
 
 const beats = script.beats;
 console.log(`${name}`);
+// Clips straight off a phone (Samsung's 20261207_143012.mp4 and the like):
+// with no numbered clips and no take in the folder, they're numbered 1, 2, …
+// in name order, which for phone names is the order they were recorded.
+// renames.txt in the folder records each old name.
+function numberFootage() {
+  if (!fs.existsSync(FOOTAGE)) return;
+  const videos = fs.readdirSync(FOOTAGE).filter((f) => VIDEO_EXT.includes(path.extname(f)));
+  const numbered = videos.filter((f) => /^\d+$/.test(path.parse(f).name));
+  const others = videos.filter((f) => !/^\d+$/.test(path.parse(f).name) && path.parse(f).name !== "take");
+  if (!others.length || numbered.length || videos.some((f) => path.parse(f).name === "take")) return;
+  others.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  // Beats that borrow another video's clip don't need one of their own
+  const slots = beats.map((b, i) => (b.clip ? null : i)).filter((i) => i !== null);
+  if (others.length !== slots.length)
+    throw new Error(
+      `footage: the script needs ${slots.length} clips but the folder has ${others.length}, so they weren't numbered:\n` +
+        others.map((f) => `  ${f}`).join("\n") +
+        `\nDelete any extra takes, or name the clips 1.mp4, 2.mp4, … yourself.`,
+    );
+  const lines = others.map((f, k) => {
+    const i = slots[k];
+    const to = `${i + 1}${path.extname(f).toLowerCase()}`;
+    fs.renameSync(path.join(FOOTAGE, f), path.join(FOOTAGE, to));
+    console.log(`  ${f} → ${to}`);
+    return `${to}  was  ${f}  "${beats[i].say.split(/\s+/).slice(0, 6).join(" ")}…"`;
+  });
+  fs.writeFileSync(path.join(FOOTAGE, "renames.txt"), `Clips numbered in name order:\n\n${lines.join("\n")}\n`);
+}
+numberFootage();
 const takeDir = await splitTake();
+// A clip at SPEED: its sound sped up without changing pitch, and every time
+// in it scaled to match
+async function atSpeed(c) {
+  if (c.standIn || SPEED === 1) return c;
+  const file = c.file.replace(/\.wav$/, `-x${SPEED.toFixed(3)}.wav`);
+  if (!fs.existsSync(file)) await ff("-i", c.file, "-af", `atempo=${SPEED}`, file);
+  return {
+    ...c,
+    file,
+    speed: SPEED,
+    dur: c.dur / SPEED,
+    words: c.words.map((w) => ({ ...w, start: w.start / SPEED, end: w.end / SPEED })),
+    cuts: c.cuts.map((t) => t / SPEED),
+    segs: c.segs.map((g) => ({ ...g, out: g.out / SPEED })),
+  };
+}
+
 const clips = [];
-for (let i = 0; i < beats.length; i++) clips.push(await clipFor(beats[i], i, takeDir));
+for (let i = 0; i < beats.length; i++) clips.push(await atSpeed(await clipFor(beats[i], i, takeDir)));
+if (SPEED !== 1) console.log(`  footage at ${SPEED}x`);
 const standIns = clips.filter((c) => c.standIn).length;
 if (standIns) console.log(`  ${standIns} of ${beats.length} beats have no clip yet; using stand-ins at ${WPM} words a minute`);
 
@@ -432,17 +526,21 @@ beats.forEach((b, i) =>
   }),
 );
 
-// Framing: every jump cut, and every new beat, alternates between a wide
-// and a tight frame. A beat's `frame: "tight"` or `"wide"` sets its first.
+// Framing: each new beat alternates between a wide and a slightly tighter
+// frame, PUNCH times as big (default 1.07; PUNCH=1 turns it off). A beat's
+// `frame: "tight"` or `"wide"` sets its own. Cuts inside a beat, where pauses
+// came out, keep the frame; PUNCH_CUTS=1 punches in or out at those too.
+const PUNCH = Number(process.env.PUNCH || 1.07);
 const frames = [];
 let tight = false;
 timeline.forEach((t, i) => {
   tight = beats[i].frame ? beats[i].frame === "tight" : !tight;
-  frames.push({ t: i === 0 ? 0 : t.start, scale: tight ? 1.14 : 1 });
-  for (const c of t.cuts) {
-    tight = !tight;
-    frames.push({ t: c, scale: tight ? 1.14 : 1 });
-  }
+  frames.push({ t: i === 0 ? 0 : t.start, scale: tight ? PUNCH : 1 });
+  if (process.env.PUNCH_CUTS === "1")
+    for (const c of t.cuts) {
+      tight = !tight;
+      frames.push({ t: c, scale: tight ? PUNCH : 1 });
+    }
 });
 
 // Captions: two or three words at a time, breaking after punctuation
@@ -491,8 +589,9 @@ const mix = path.join(OUT, "audio", "mix.wav");
     if (!fs.existsSync(whoosh))
       await ff("-f", "lavfi", "-i", "anoisesrc=d=0.42:c=pink:a=0.5:r=48000", "-af", "highpass=f=500,lowpass=f=5000,afade=t=in:d=0.22:curve=exp,afade=t=out:st=0.22:d=0.2", whoosh);
     for (const p of pops) fx.push([pop, p.start]);
-    shots.forEach((s, k) => k > 0 && s.shot !== shots[k - 1].shot && s.shot !== "face" && fx.push([whoosh, s.start - 0.12]));
-    for (const [f, at] of fx) add(f, Math.max(0, at), "volume=0.32,");
+    // The whoosh mostly lands before the cut, so it doesn't cover the next word
+    shots.forEach((s, k) => k > 0 && s.shot !== shots[k - 1].shot && s.shot !== "face" && fx.push([whoosh, s.start - 0.3, 0.24]));
+    for (const [f, at, vol = 0.32] of fx) add(f, Math.max(0, at), `volume=${vol},`);
   }
   let graph = parts.map((p, j) => `${p.label}[x${j}]`).join(";");
   const sum = (from, to, out, extra = "") =>
@@ -504,8 +603,10 @@ const mix = path.join(OUT, "audio", "mix.wav");
     inputs.push("-stream_loop", "-1", "-i", MUSIC);
     const k = inputs.filter((x) => x === "-i").length - 1;
     const outroAt = shots.find((s) => s.shot === "outro")?.start ?? END - 4;
-    const ease = `volume='if(lt(t,${outroAt.toFixed(2)}),1,min(1.8,1+0.8*(t-${outroAt.toFixed(2)})/1.0))':eval=frame`;
-    graph += `${graph ? ";" : ""}[${k}]loudnorm=I=${process.env.MUSIC_LEVEL || -28}:TP=-3,atrim=0:${secs},asetpts=PTS-STARTPTS,${ease},afade=t=in:d=0.3,afade=t=out:st=${(END - 1.5).toFixed(2)}:d=1.5[bed]`;
+    // As in video.mjs: from the track's start, easing to half volume as the
+    // end card comes in, so the sign-off has room, then fading out
+    const ease = `volume='if(lt(t,${outroAt.toFixed(2)}),1,max(0.5,1-0.5*(t-${outroAt.toFixed(2)})/1.5))':eval=frame`;
+    graph += `${graph ? ";" : ""}[${k}]loudnorm=I=${process.env.MUSIC_LEVEL || -32}:TP=-3,atrim=0:${secs},asetpts=PTS-STARTPTS,${ease},afade=t=in:d=0.3,afade=t=out:st=${(END - 1.5).toFixed(2)}:d=1.5[bed]`;
     beds.push("[bed]");
   }
   if (!beds.length) {
@@ -706,12 +807,13 @@ const facePlan = clips.map((c, i) => ({
   dir: c.frames ? pathToFileURL(c.frames).href : null,
   count: c.frames ? fs.readdirSync(c.frames).length : 0,
   segs: c.segs || [],
+  speed: c.speed || 1,
   start: timeline[i].start,
   vend: timeline[i].vend,
 }));
 const T = {
   END,
-  shots: shots.map((s) => ({ shot: s.shot, start: s.start, end: s.end, paper: !s.photo && s.look === "paper" })),
+  shots: shots.map((s, k) => ({ shot: s.shot, start: s.start, end: s.end, paper: !s.photo && s.look === "paper", into: shots[k + 1]?.shot, whole: s.shot === "outro" && "say" in s })),
   pops: pops.map((p) => ({ start: p.start, end: p.end })),
   frames,
   captions,
@@ -784,19 +886,22 @@ window.seek = async (now) => {
     standin.style.display = "none"; face.style.display = "block";
     // The clip's frame for this moment, skipping the parts cut out
     const local = clamp(now - beat.start, 0, 1e9);
-    const seg = beat.segs.find((g) => local < g.out + (g.to - g.from)) || beat.segs.at(-1);
-    const srcT = seg.from + clamp(local - seg.out, 0, seg.to - seg.from);
+    const seg = beat.segs.find((g) => local < g.out + (g.to - g.from) / beat.speed) || beat.segs.at(-1);
+    const srcT = seg.from + clamp((local - seg.out) * beat.speed, 0, seg.to - seg.from);
     const n = clamp(Math.floor(srcT * ${FPS}) + 1, 1, beat.count);
     const src = beat.dir + "/" + String(n).padStart(5, "0") + ".jpg";
     if (src !== lastSrc) { face.src = src; lastSrc = src; await face.decode().catch(() => {}); }
   }
 
-  // Cutaways: a full one fades and settles in, a top half slides down
+  // Cutaways: a full one fades and settles in, a top half slides down. One
+  // followed by another stays up while the next comes in over it, so your
+  // face doesn't flash between two pictures.
   visEls.forEach((el) => {
     const j = Number(el.dataset.shot), v = T.shots[j];
-    const on = now >= v.start && now < v.end;
+    const keep = v.into === "full" || v.into === "split";
+    const on = now >= v.start && now < v.end + (keep ? 0.35 : 0);
     if (!on) { el.style.opacity = 0; return; }
-    const p = out3(clamp((now - v.start) / 0.3)), q = clamp((v.end - now) / 0.12);
+    const p = out3(clamp((now - v.start) / 0.3)), q = keep ? 1 : clamp((v.end - now) / 0.12);
     const half = v.shot === "split";
     el.style.top = "0px"; el.style.height = (half ? ${H / 2} : ${H}) + "px";
     el.style.opacity = half ? Math.min(1, q * 3) : Math.min(p, q);
@@ -819,7 +924,9 @@ window.seek = async (now) => {
   // The end card
   if (outro) {
     const o = T.shots.find((x) => x.shot === "outro");
-    const p = out3(clamp((now - o.start) / 0.5));
+    // An end card that is the whole last beat (outro: true on the beat, so
+    // it's voice only) is up before the line starts, so no face shows
+    const p = out3(clamp((now - o.start + (o.whole ? 0.5 : 0)) / 0.5));
     outro.style.transform = "translateY(" + ((1 - p) * 100).toFixed(2) + "%)";
     [...outro.children].forEach((c, j) => {
       const q = out3(clamp((now - o.start - 0.3 - j * 0.12) / 0.5));
@@ -903,9 +1010,12 @@ try {
     console.log(`  stills in ${OUT}`);
     process.exitCode = 0;
   } else {
+  // CRF 21: camera footage at 18 came to about 7.5 Mb/s, and the platforms
+  // re-compress anyway, so 21 looks the same after upload at about half the
+  // size. CRF=18 keeps more detail; higher numbers make smaller files.
   const ffmpeg = spawn(FFMPEG, [
     "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(FPS), "-i", "-", "-i", mix,
-    "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "medium",
+    "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(process.env.CRF || 21), "-preset", "medium",
     "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", outFile,
   ], { stdio: ["pipe", "inherit", "inherit"] });
   const done = new Promise((resolve, reject) => {

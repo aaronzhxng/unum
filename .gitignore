@@ -79,3 +79,11 @@ scripts/newsletter/cards/
 # branches without social/prototypes/.gitignore
 social/prototypes/out/
 social/prototypes/data/
+
+# Audio (music tracks and recordings stay out of git)
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.flac
+*.ogg

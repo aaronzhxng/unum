@@ -29,8 +29,11 @@ video, about 200 to 230 words at a natural talking pace.
 - **No dead air.** Editors cut every breath and restart. `talk.mjs` cuts any
   pause longer than 0.4 seconds (`CUT=`), so you can pause, restart a
   sentence, and keep going in the same clip.
-- **Punch in on every cut.** Alternating a wide and a tight frame hides the
-  jump. This is done for you, at every cut and every new beat.
+- **Punch in a little between beats.** Alternating a wide and a slightly
+  tighter frame (7%) at each new clip keeps it moving. More than that, or
+  at every cut inside a clip, gets distracting. `PUNCH=1` turns it off,
+  `PUNCH=1.1` makes it bigger, and `PUNCH_CUTS=1` adds it at the cuts
+  inside clips too.
 - **Show it while you say it.** When you name a number, a document or a
   place, it appears on the word you say it on (`at: "419"`). Photos and
   documents sit in the top half of the screen while you stay in the bottom
@@ -52,7 +55,25 @@ and nonpartisan as the newsletter's.
 ## Recording
 
 - **Phone vertical, at eye level, on a stand.** Shoot 1080 × 1920 or larger
-  at 30 fps, on the back camera if you can see yourself another way.
+  at 30 fps, on the back camera if you can see yourself another way. If
+  your front camera saves a mirror image (text behind you reads backward),
+  add `flip: true` to the script, or run with `FLIP=1`, and the footage is
+  flipped back. Only the footage flips, not the captions or callouts.
+  If too much shows above your head, add `cropTop: 0.15` to the script (or
+  run with `CROP_TOP=0.15`) to cut that share off the top. The picture zooms
+  in a little to fill the frame, trimming the sides evenly. Check it with a
+  quick `STILLS=1` run before a full render.
+  `speed: 1.1` (or `SPEED=1.1`) plays the whole video 10% faster, voice
+  and picture together, without raising your pitch, as the narrated
+  videos do.
+  `contrast: -32` (or `CONTRAST=-32`) lowers the footage's contrast by
+  that percentage, which softens skin reddened by harsh light; a bigger
+  cut looks washed out.
+- **Music:** the standard track, `unum-social-output/music/standard.mp3`
+  ("Flash News"), plays under the whole video, faded as in the narrated
+  videos but quieter (-32 LUFS), so the voice stays crisp. Copy it there
+  on a new computer; it stays out of git.
+  `MUSIC=none` leaves it out; `MUSIC_LEVEL=-28` is louder, `-36` quieter.
 - **Framing:** chest up, with your eyes about 40% down from the top. Leave
   room above your head, since callouts pop up there.
 - **Light:** a window or lamp in front of you and a little to one side, and
@@ -62,7 +83,14 @@ and nonpartisan as the newsletter's.
   bookshelf helps).
 - **One take, or one clip per beat.** Either record the whole script as
   `take.mp4`, pausing about 2 seconds between beats, or record each beat as
-  `1.mp4`, `2.mp4`, …, all in `social/video/footage/<script>/`. A take is
+  `1.mp4`, `2.mp4`, …, all in `social/video/footage/<script>/`. Clips can
+  keep the phone's names (like Samsung's `20261207_143012.mp4`): if none
+  are numbered, they're numbered in name order, which is the order you
+  recorded them, and `renames.txt` lists the old names. Delete extra takes
+  A line shared with another video, like the sign-off, can borrow its
+  clip: `clip: "hr2347-permitting/15"` on the beat uses that video's clip
+  15, and the count leaves that beat out.
+  first, since the count has to match the script's beats. A take is
   cut at the pauses between beats, and `splits.txt` in the output folder
   says where each cut fell. Keep restarts within a beat quick, so they
   aren't mistaken for the break between beats. If the take doesn't have
@@ -76,6 +104,9 @@ and nonpartisan as the newsletter's.
 - **Mistakes:** pause, then start the sentence again. The pause gets cut out.
   You'll still need to trim off the bad first try by hand, or record the
   clip again.
+- **Breaths:** an inhale before a line, or between sentences, is cut out
+  along with the pause around it. If it ever trims a soft word by mistake,
+  run with `BREATHS=keep`.
 
 ## Making one
 

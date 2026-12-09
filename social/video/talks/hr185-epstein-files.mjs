@@ -22,6 +22,13 @@
 export default {
   title: "H.R. 185, the Epstein Files Transparency Act II",
   series: "Bill explained",
+  // The phone's front camera saves a mirror image, and shows too much shelf
+  flip: true,
+  cropTop: 0.09,
+  // Centers you in the frame
+  cropLeft: 0.06,
+  // A touch faster, like the narrated videos
+  speed: 1.1,
   caption:
     "Congress voted 419–4 on a second Epstein files bill. H.R. 185, the Epstein Files Transparency Act II, lets victims, state attorneys general and members of Congress sue the Attorney General over withheld or redacted records, bars the Justice Department from using legal privileges to hold records back, requires a written reason for each redaction, and sets criminal penalties for hiding or destroying records. The Senate passed it by unanimous consent, and it now goes to the President.\n\nEvery bill that moved this week is in Congress Weekly, free at unuminitiative.com/newsletter.\n\n#congress #epsteinfiles #civics #transparency",
   beats: [
@@ -32,7 +39,7 @@ export default {
       pops: [{ at: "419", text: "*419–4*" }],
     },
     {
-      say: "Wait, a second one? Yep. Last year, the Epstein Files Transparency Act became law. It gave the Justice Department 30 days to publish its unclassified files on Jeffrey Epstein.",
+      say: "Yes, this is a second one. Last year, the Epstein Files Transparency Act became law. It gave the Justice Department 30 days to publish its unclassified files on Jeffrey Epstein.",
       shot: "full",
       photo: "doj-library",
       focus: "50% 60%",
@@ -90,12 +97,12 @@ export default {
       ],
     },
     {
-      say: "So who actually gets to see the records? Victims can get the full, unredacted records about themselves, and members of Congress get unredacted access within seven days of asking.",
+      say: "First, victims can get the full, unredacted records about themselves, and second, members of Congress get unredacted access within seven days of asking.",
       pops: [
         {
           at: "Victims",
           tag: "Victims: their own records",
-          until: "and members",
+          until: "and second",
         },
         {
           at: "seven days",
@@ -108,14 +115,14 @@ export default {
       ],
     },
     {
-      say: "And if someone tries to bury them? Justice Department officials who hide, destroy or falsify these records can face criminal penalties.",
+      say: "As an additional safeguard, Justice Department officials who hide, destroy or falsify these records can face criminal penalties.",
       shot: "full",
       photo: "doj-library",
       focus: "30% 50%",
       head: "*Criminal penalties* for hiding records",
     },
     {
-      say: "And this one wasn't close. The bill passed the House 419 to 4, and the next day, the Senate passed it by unanimous consent, with no objections.",
+      say: "As for the vote, the bill passed the House 419 to 4, and the next day, the Senate passed it by unanimous consent.",
       shot: "split",
       look: "paper",
       card: {
@@ -136,20 +143,17 @@ export default {
       ],
     },
     {
-      say: "So what's next? It's on the President's desk now. He has ten days, not counting Sundays, to sign it or veto it.",
+      say: "Now it's on the President's desk. He has ten days, not counting Sundays, to sign it or veto it.",
       note: "Presented to him December 4; his deadline is December 16. Check the bill's status first; if he's signed it, say so here.",
       pops: [{ at: "ten days", tag: "10 days · Sundays don't count" }],
     },
     {
       say: "We explain bills like this every week. Find them all at unuminitiative.com.",
-      then: [
-        {
-          at: "Find",
-          outro: true,
-          head: "Congress Weekly",
-          sub: "Every major bill that moved, in plain English. Free, every Monday.",
-        },
-      ],
+      note: "Voice only, over the end card. Not recorded for this video: it uses the same line from the BAAJA video.",
+      clip: "hr2347-permitting/15",
+      outro: true,
+      head: "Congress Weekly",
+      sub: "Every major bill that moved, in plain English. Free, every Monday.",
     },
   ],
 };
