@@ -1,4 +1,15 @@
 {
+  "amtrak-station-illinois": {
+    "file": "amtrak-station-illinois.jpg",
+    "title": "Amtrak train",
+    "alt": "An Amtrak passenger train stopping at the station in Mendota, Illinois.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2020722038/",
+    "tags": [
+      "Transportation and Public Works",
+      "infrastructure"
+    ]
+  },
   "arlington-cemetery": {
     "file": "arlington-cemetery.jpg",
     "title": "Arlington National Cemetery",
@@ -89,6 +100,18 @@
       "washington"
     ]
   },
+  "car-assembly-line": {
+    "file": "car-assembly-line.jpg",
+    "title": "Car assembly line",
+    "alt": "Partly built cars moving down an assembly line at a plant near Montgomery, Alabama.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2010637666/",
+    "tags": [
+      "Labor and Employment",
+      "Commerce",
+      "manufacturing"
+    ]
+  },
   "cattle-ranch": {
     "file": "cattle-ranch.jpg",
     "title": "Cattle ranch",
@@ -111,6 +134,18 @@
       "Environmental Protection"
     ]
   },
+  "container-ship-savannah": {
+    "file": "container-ship-savannah.jpg",
+    "title": "Container ship",
+    "alt": "A large container ship stacked with shipping containers on the Savannah River in Georgia.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2017880859/",
+    "tags": [
+      "Foreign Trade and International Finance",
+      "Commerce",
+      "Transportation and Public Works"
+    ]
+  },
   "crop-rows": {
     "file": "crop-rows.jpg",
     "title": "Crop rows",
@@ -119,6 +154,30 @@
     "source": "https://www.loc.gov/item/2013631700/",
     "tags": [
       "Agriculture and Food"
+    ]
+  },
+  "doj-library": {
+    "file": "doj-library.jpg",
+    "title": "Justice Department library",
+    "alt": "Rows of wooden bookshelves in the main library of the Robert F. Kennedy Department of Justice Building in Washington, D.C.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2010718995/",
+    "tags": [
+      "Law",
+      "Crime and Law Enforcement",
+      "courts",
+      "washington"
+    ]
+  },
+  "factory-worker": {
+    "file": "factory-worker.jpg",
+    "title": "Factory worker",
+    "alt": "A worker fitting parts inside a car body on an assembly line near Montgomery, Alabama.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2010637655/",
+    "tags": [
+      "Labor and Employment",
+      "manufacturing"
     ]
   },
   "grand-canyon": {
@@ -131,6 +190,28 @@
       "Public Lands and Natural Resources",
       "parks",
       "Environmental Protection"
+    ]
+  },
+  "hoover-dam": {
+    "file": "hoover-dam.jpg",
+    "title": "Hoover Dam",
+    "alt": "Aerial view of Hoover Dam and Lake Mead between the canyon walls on the Nevada-Arizona border.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2011636036/",
+    "tags": [
+      "Water Resources Development",
+      "Energy",
+      "infrastructure"
+    ]
+  },
+  "hospital-ct-scanner": {
+    "file": "hospital-ct-scanner.jpg",
+    "title": "Hospital CT scanner",
+    "alt": "A CT scanner in a hospital imaging room.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2011634951/",
+    "tags": [
+      "Health"
     ]
   },
   "house-corridor": {
@@ -188,6 +269,29 @@
       "washington",
       "history",
       "Civil Rights and Liberties, Minority Issues"
+    ]
+  },
+  "main-street-fowler": {
+    "file": "main-street-fowler.jpg",
+    "title": "Small-town Main Street",
+    "alt": "Brick storefronts along Main Street in Fowler, Colorado, under a blue sky.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2015632778/",
+    "tags": [
+      "Commerce",
+      "small business",
+      "Economics and Public Finance"
+    ]
+  },
+  "main-street-juliette": {
+    "file": "main-street-juliette.jpg",
+    "title": "Small-town shops",
+    "alt": "Small businesses with wooden porches in Juliette, Georgia.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2017879806/",
+    "tags": [
+      "Commerce",
+      "small business"
     ]
   },
   "national-archives": {
@@ -248,6 +352,52 @@
       "defense"
     ]
   },
+  "port-oakland-cranes": {
+    "file": "port-oakland-cranes.jpg",
+    "title": "Port of Oakland cranes",
+    "alt": "Cargo cranes over stacks of shipping containers at the Port of Oakland, California.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2011634734/",
+    "tags": [
+      "Foreign Trade and International Finance",
+      "Commerce",
+      "Transportation and Public Works"
+    ]
+  },
+  "power-lines-alabama": {
+    "file": "power-lines-alabama.jpg",
+    "title": "Power lines over a field in Alabama",
+    "alt": "Two rows of high-voltage transmission towers over a planted field near Athens, Alabama, under storm clouds.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2010640849/",
+    "tags": [
+      "Energy",
+      "infrastructure",
+      "Agriculture and Food"
+    ]
+  },
+  "power-lines-texas": {
+    "file": "power-lines-texas.jpg",
+    "title": "Power lines in East Texas, tall",
+    "alt": "High-voltage transmission towers and lines crossing a field in Van Zandt County, Texas, under a blue sky.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2014633382/",
+    "tags": [
+      "Energy",
+      "infrastructure",
+      "Environmental Protection"
+    ]
+  },
+  "rowhouses-philadelphia": {
+    "file": "rowhouses-philadelphia.jpg",
+    "title": "Rowhouses",
+    "alt": "A row of brick rowhouses in northeast Philadelphia, Pennsylvania, with a small garden and statue in front.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2011635131/",
+    "tags": [
+      "Housing and Community Development"
+    ]
+  },
   "saratoga-monument": {
     "file": "saratoga-monument.jpg",
     "title": "Saratoga Monument",
@@ -268,6 +418,174 @@
     "source": "https://www.loc.gov/item/2013634002/",
     "tags": [
       "Education"
+    ]
+  },
+  "senate-georgia": {
+    "file": "senate-georgia.jpg",
+    "title": "Georgia State Senate chamber",
+    "alt": "The Georgia State Senate chamber in Atlanta, with a chandelier above rows of desks facing the front.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2017884164/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Georgia"
+    ]
+  },
+  "senate-illinois": {
+    "file": "senate-illinois.jpg",
+    "title": "Illinois State Senate chamber",
+    "alt": "The Illinois State Senate chamber in Springfield, with gold walls, balconies and rows of desks.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2020721459/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Illinois"
+    ]
+  },
+  "senate-iowa": {
+    "file": "senate-iowa.jpg",
+    "title": "Iowa State Senate chamber",
+    "alt": "The Iowa State Senate chamber in Des Moines, seen from the gallery, with a painted ceiling and curved rows of desks.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2016630491/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Iowa"
+    ]
+  },
+  "senate-kansas": {
+    "file": "senate-kansas.jpg",
+    "title": "Kansas State Senate chamber",
+    "alt": "The Kansas State Senate chamber in Topeka, with ornate gold ceilings and a chandelier above the desks.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2020741790/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Kansas"
+    ]
+  },
+  "senate-louisiana": {
+    "file": "senate-louisiana.jpg",
+    "title": "Louisiana State Senate chamber",
+    "alt": "The Louisiana State Senate chamber in Baton Rouge, with marble columns and rows of desks before the dais.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2021755887/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Louisiana"
+    ]
+  },
+  "senate-minnesota": {
+    "file": "senate-minnesota.jpg",
+    "title": "Minnesota State Senate chamber",
+    "alt": "The Minnesota State Senate chamber in St. Paul, with a gilded arch and red carpet leading to the dais.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2020723133/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Minnesota"
+    ]
+  },
+  "senate-mississippi": {
+    "file": "senate-mississippi.jpg",
+    "title": "Mississippi State Senate chamber",
+    "alt": "The Mississippi State Senate chamber in Jackson, under a domed ceiling with rows of desks.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2017883556/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Mississippi"
+    ]
+  },
+  "senate-missouri": {
+    "file": "senate-missouri.jpg",
+    "title": "Missouri State Senate chamber",
+    "alt": "The Missouri State Senate chamber in Jefferson City, with tall columns and stained glass behind the dais.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2021756077/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Missouri"
+    ]
+  },
+  "senate-new-york": {
+    "file": "senate-new-york.jpg",
+    "title": "New York State Senate chamber",
+    "alt": "The New York State Senate chamber in Albany, with gilded arches above rows of red seats.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2018700488/",
+    "tags": [
+      "state government",
+      "legislature",
+      "New York"
+    ]
+  },
+  "senate-north-dakota": {
+    "file": "senate-north-dakota.jpg",
+    "title": "North Dakota State Senate chamber",
+    "alt": "The North Dakota State Senate chamber in Bismarck, with wood-paneled walls and rows of desks facing the dais.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2021757236/",
+    "tags": [
+      "state government",
+      "legislature",
+      "North Dakota"
+    ]
+  },
+  "senate-rhode-island": {
+    "file": "senate-rhode-island.jpg",
+    "title": "Rhode Island State Senate chamber",
+    "alt": "The Rhode Island State Senate chamber in Providence, with a vaulted skylight ceiling and an American flag beside the dais.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2018700593/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Rhode Island"
+    ]
+  },
+  "senate-south-dakota": {
+    "file": "senate-south-dakota.jpg",
+    "title": "South Dakota State Senate chamber",
+    "alt": "The South Dakota State Senate chamber in Pierre, with ornate balconies and wooden desks.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2021757541/",
+    "tags": [
+      "state government",
+      "legislature",
+      "South Dakota"
+    ]
+  },
+  "senate-texas": {
+    "file": "senate-texas.jpg",
+    "title": "Texas State Senate chamber",
+    "alt": "The Texas State Senate chamber in Austin, a long hall with chandeliers above rows of desks.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2014632120/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Texas"
+    ]
+  },
+  "solar-farm-poultry": {
+    "file": "solar-farm-poultry.jpg",
+    "title": "Solar panels on a farm",
+    "alt": "Rows of solar panels on the grass beside farm buildings and a silo in Delaware.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2018701347/",
+    "tags": [
+      "Energy",
+      "Agriculture and Food",
+      "Environmental Protection"
     ]
   },
   "stock-exchange-floor": {
@@ -365,6 +683,18 @@
       "president",
       "executive",
       "washington"
+    ]
+  },
+  "wildfire-yellowstone": {
+    "file": "wildfire-yellowstone.jpg",
+    "title": "Wildfire-damaged forest",
+    "alt": "Bare, burned trees left by a wildfire in Yellowstone National Park, Wyoming.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2017685772/",
+    "tags": [
+      "Emergency Management",
+      "Public Lands and Natural Resources",
+      "Environmental Protection"
     ]
   },
   "wind-farm-missouri": {
