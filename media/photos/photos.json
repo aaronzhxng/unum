@@ -1,4 +1,28 @@
 {
+  "airport-dulles": {
+    "file": "airport-dulles.jpg",
+    "title": "Dulles Airport",
+    "alt": "The control tower and curved terminal roof of Washington Dulles International Airport in Virginia at dusk.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2011633640/",
+    "tags": [
+      "Transportation and Public Works",
+      "aviation",
+      "infrastructure"
+    ]
+  },
+  "airport-sfo": {
+    "file": "airport-sfo.jpg",
+    "title": "San Francisco International Airport",
+    "alt": "The international terminal at San Francisco International Airport, with roadways curving in front.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2013632177/",
+    "tags": [
+      "Transportation and Public Works",
+      "aviation",
+      "infrastructure"
+    ]
+  },
   "amtrak-station-illinois": {
     "file": "amtrak-station-illinois.jpg",
     "title": "Amtrak train",
@@ -31,6 +55,28 @@
       "Immigration",
       "border",
       "Armed Forces and National Security"
+    ]
+  },
+  "bridge-columbia": {
+    "file": "bridge-columbia.jpg",
+    "title": "Interstate Bridge",
+    "alt": "Aerial view of the Interstate Bridge carrying I-5 across the Columbia River between Oregon and Washington.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2018699298/",
+    "tags": [
+      "Transportation and Public Works",
+      "infrastructure"
+    ]
+  },
+  "bridge-portsmouth": {
+    "file": "bridge-portsmouth.jpg",
+    "title": "Memorial Bridge",
+    "alt": "The Memorial Bridge, a lift bridge carrying U.S. Route 1 between Portsmouth, New Hampshire, and Kittery, Maine.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2017883385/",
+    "tags": [
+      "Transportation and Public Works",
+      "infrastructure"
     ]
   },
   "capitol-aerial": {
@@ -134,6 +180,29 @@
       "Environmental Protection"
     ]
   },
+  "concrete-worker": {
+    "file": "concrete-worker.jpg",
+    "title": "Concrete worker",
+    "alt": "A worker in a hard hat smoothing fresh concrete with a power trowel.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2011633992/",
+    "tags": [
+      "Labor and Employment",
+      "infrastructure"
+    ]
+  },
+  "construction-workers": {
+    "file": "construction-workers.jpg",
+    "title": "Construction workers",
+    "alt": "Construction workers in hard hats laying stone pavers on a building site.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2011633990/",
+    "tags": [
+      "Labor and Employment",
+      "infrastructure",
+      "Housing and Community Development"
+    ]
+  },
   "container-ship-savannah": {
     "file": "container-ship-savannah.jpg",
     "title": "Container ship",
@@ -178,6 +247,18 @@
     "tags": [
       "Labor and Employment",
       "manufacturing"
+    ]
+  },
+  "flood-markers-cairo": {
+    "file": "flood-markers-cairo.jpg",
+    "title": "Flood-level markers",
+    "alt": "Past flood heights marked on the Ohio River floodwall in Cairo, Illinois, with the 2011 flood the highest.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2020721596/",
+    "tags": [
+      "Water Resources Development",
+      "Emergency Management",
+      "infrastructure"
     ]
   },
   "grand-canyon": {
@@ -316,6 +397,17 @@
       "Energy",
       "nuclear",
       "Environmental Protection"
+    ]
+  },
+  "oil-pumpjack": {
+    "file": "oil-pumpjack.jpg",
+    "title": "Oil pumpjack",
+    "alt": "An oil pumpjack on flat land along U.S. 83 near Winters, Texas.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2014631353/",
+    "tags": [
+      "Energy",
+      "oil and gas"
     ]
   },
   "pennies": {
@@ -576,6 +668,18 @@
       "Texas"
     ]
   },
+  "senate-wisconsin": {
+    "file": "senate-wisconsin.jpg",
+    "title": "Wisconsin State Senate chamber",
+    "alt": "The Wisconsin State Senate chamber in Madison, with marble columns and murals behind the dais.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2016631491/",
+    "tags": [
+      "state government",
+      "legislature",
+      "Wisconsin"
+    ]
+  },
   "solar-farm-poultry": {
     "file": "solar-farm-poultry.jpg",
     "title": "Solar panels on a farm",
@@ -623,6 +727,27 @@
       "courts",
       "law",
       "Law"
+    ]
+  },
+  "tractor-iowa": {
+    "file": "tractor-iowa.jpg",
+    "title": "Family farm in Iowa",
+    "alt": "A farmer on a green tractor beside a grain bin on a family hog farm near Newhall, Iowa.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2016630397/",
+    "tags": [
+      "Agriculture and Food",
+      "small business"
+    ]
+  },
+  "tractor-mississippi": {
+    "file": "tractor-mississippi.jpg",
+    "title": "Tractor plowing a field",
+    "alt": "A tractor plowing a cotton field for planting in Tunica County, Mississippi.",
+    "credit": "Carol M. Highsmith, Library of Congress",
+    "source": "https://www.loc.gov/item/2017879367/",
+    "tags": [
+      "Agriculture and Food"
     ]
   },
   "treasury": {

@@ -16,7 +16,7 @@ work.
 Sizes: the shorter side is about 1,920 pixels, enough for a vertical video
 frame or a sharp web image.
 
-The thirteen `senate-<state>.jpg` photos are state Senate chambers, not the
+The fourteen `senate-<state>.jpg` photos are state Senate chambers, not the
 U.S. Senate: photography inside the U.S. Senate chamber is restricted, so
 public collections don't have it. Use them for state legislatures, or as a
 general picture of a legislature, and never caption one as Congress.
