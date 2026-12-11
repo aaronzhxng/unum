@@ -128,13 +128,28 @@ Scripts live in `talks/`. Each beat is one clip:
 | `shot` | `face` (default), `split` (a visual on top, you on the bottom half) or `full` (a visual over everything, with your voice still playing) |
 | `photo`, `focus` | A photo from `media/photos` for a split or full shot |
 | `head`, `sub` | Bold headline and the small line under it. `*Stars*` highlight words. |
-| `card` | `member`, `vote`, `stages`, `stat`, `list`, `doc` (a quote from the bill) or `sides` (what each side says) |
+| `card` | `member`, `people`, `vote`, `stages`, `stat`, `list`, `doc` (a quote from the bill) or `sides` (what each side says) |
 | `look` | `paper` (cream) or `plain` (dark), for a split or full shot without a photo |
 | `then` | `[{ at: "word", shot, … }]`: change the shot at a word, partway through the beat |
 | `pops` | `[{ at: "word", text \| tag \| photo \| card, until, for }]`: callouts over you |
 | `frame` | `tight` or `wide`, for the beat's first frame |
 | `note` | A delivery note for the shot list |
 | `outro: true` | The Congress Weekly end card (also works inside `then`) |
+
+The first beat is the thumbnail. Give it `title: true`, so its whole line
+shows at once as a title from the first frame, and, when there's a fitting
+picture, a small photo in the top right with `pops: [{ photo, corner: true,
+label }]` (no `at`, so it's there from the first frame). Title, you and the
+photo together make the cover.
+
+Whenever the script names a person, show their face with their name:
+a `member` card (`id` for a member of Congress, whose portrait is in
+`photos/members/`, or `photo` for anyone else, from `photos/people/`), a
+`people` card for several at once (`people: [{ id | photo, name, detail,
+party }]`, in a row of up to four or a grid of three across), or a photo
+callout (`pops: [{ at, photo, label }]`). Put each outside photo's credit in
+`photos/credits.json`; credits for photos used in cards go into the caption
+too. A long `list` can take `compact: true` to set it in two columns.
 
 Output goes to `unum-social-output/video/<script>/`:
 - the .mp4

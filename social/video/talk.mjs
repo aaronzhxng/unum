@@ -519,7 +519,10 @@ const pops = [];
 beats.forEach((b, i) =>
   (b.pops || []).forEach((p) => {
     // A pop on a beat's first word waits for the beat's own shot
-    const start = Math.max(timeOf(i, p.at), i === 0 ? 0 : timeline[i].start);
+    let start = Math.max(timeOf(i, p.at), i === 0 ? 0 : timeline[i].start);
+    // On a title beat, a pop with no word is already fully in on the first
+    // frame, so it's in the cover
+    if (b.title && p.at == null && i === 0) start = -0.5;
     const shotEnd = shots.find((s) => s.start <= start && start < s.end)?.end ?? timeline[i].vend;
     const end = p.until ? timeOf(i, p.until) : p.for ? start + p.for : shotEnd;
     pops.push({ ...p, start, end: Math.min(end, shotEnd) });
@@ -545,7 +548,17 @@ timeline.forEach((t, i) => {
 
 // Captions: two or three words at a time, breaking after punctuation
 const chunks = [];
-timeline.forEach((t) => {
+timeline.forEach((t, i) => {
+  // title: true shows the beat's whole line at once from its first frame, as
+  // a headline for a cover or thumbnail
+  if (beats[i].title && t.words.length) {
+    const all = [...t.words];
+    all.title = true;
+    all.from = i === 0 ? 0 : t.start;
+    all.until = t.end + 0.1;
+    chunks.push(all);
+    return;
+  }
   let cur = [];
   const flush = () => cur.length && chunks.push(cur) && (cur = []);
   for (const w of t.words) {
@@ -557,7 +570,8 @@ timeline.forEach((t) => {
   if (chunks.length) chunks.at(-1).until = t.end + 0.1;
 });
 const captions = chunks.map((c, k) => ({
-  start: c[0].start - 0.05,
+  title: !!c.title,
+  start: c.from ?? c[0].start - 0.05,
   end: c.until ?? Math.min(chunks[k + 1][0].start - 0.05, c.at(-1).end + 0.6),
   words: c.map((w) => ({ w: w.w, start: w.start })),
 }));
@@ -713,6 +727,19 @@ mark { background: var(--blue); color: #fff; padding: 0 .1em; border-radius: .08
 .side { padding: 22px 26px; border-radius: 20px; background: #fff; }
 .side b { display: block; font: 500 26px "DM Mono", monospace; text-transform: uppercase; color: var(--blue); }
 .side span { display: block; margin-top: 8px; font: 700 36px/1.22 Inter, sans-serif; }
+.people { width: 100%; padding: 34px 36px 38px; }
+.faces { display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: 22px 14px; margin-top: 26px; }
+.people .kick + .faces { margin-top: 26px; }
+.people .kick:empty + .faces, .people > .faces:first-child { margin-top: 0; }
+.face { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.face img { width: var(--size); height: var(--size); border-radius: 50%; object-fit: cover; border: 6px solid; background: #ddd; }
+.face b { margin-top: 12px; font: 800 28px/1.1 Inter, sans-serif; }
+.face small { margin-top: 6px; font: 500 22px/1.2 "DM Mono", monospace; color: var(--gray); }
+.list.compact { padding: 30px 36px; }
+.list.compact .rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: 26px; margin-top: 14px; }
+.list.compact .item { font: 700 28px/1.15 Inter, sans-serif; padding: 13px 0; gap: 14px; border-top: 2px solid var(--line); }
+.list.compact .item i { font-size: 22px; }
+.list.compact .item:nth-child(-n+2) { border-top: 0; }
 /* Callouts over you */
 .pop { position: absolute; left: 70px; right: 70px; top: 310px; display: flex; justify-content: center; opacity: 0; z-index: 4; }
 .pop.text > div { font: 900 96px/1.04 Fraunces, serif; letter-spacing: -0.02em; text-align: center; color: #fff;
@@ -722,6 +749,11 @@ mark { background: var(--blue); color: #fff; padding: 0 .1em; border-radius: .08
 .pop.photo > figure { background: #fff; padding: 14px 14px 18px; border-radius: 22px; box-shadow: 0 18px 60px rgba(0,0,0,.45); transform: rotate(-2deg); }
 .pop.photo img { display: block; width: 640px; height: 420px; object-fit: cover; border-radius: 12px; }
 .pop.photo figcaption { margin-top: 12px; font: 600 30px Inter, sans-serif; color: var(--ink); text-align: center; }
+/* corner: true, a small photo in the top right that leaves you in view */
+.pop.photo.corner { left: auto; right: 56px; top: 250px; justify-content: flex-end; }
+.pop.photo.corner > figure { padding: 10px 10px 14px; border-radius: 18px; transform: rotate(3deg); }
+.pop.photo.corner img { width: 300px; height: 360px; border-radius: 10px; }
+.pop.photo.corner figcaption { margin-top: 8px; font-size: 24px; }
 .pop .card { margin-top: 0; }
 /* The rest */
 .top { position: absolute; left: 70px; right: 70px; top: 196px; display: flex; align-items: center; gap: 18px; z-index: 5;
@@ -736,6 +768,7 @@ ${WORDMARK_CSS}
   font: 900 70px/1.18 Inter, sans-serif; letter-spacing: -0.01em;
   text-shadow: 0 0 3px #000, 0 3px 18px rgba(0,0,0,.85); }
 #cap span { display: inline-block; margin: 0 .12em; border-radius: 12px; }
+#cap.title { left: 60px; right: 60px; font-size: 84px; line-height: 1.2; }
 #cap span.on { background: var(--blue); box-shadow: 0 0 0 10px var(--blue); text-shadow: none; }
 #outro { position: absolute; inset: 0; z-index: 7; background: var(--paper); color: var(--ink); display: flex; flex-direction: column;
   justify-content: center; padding: 0 70px 260px; transform: translateY(100%); }
@@ -750,7 +783,7 @@ function cardHtml(c) {
   if (!c) return "";
   switch (c.type) {
     case "member":
-      return `<div class="card member" data-in><img src="${photoUrl(`members/${c.id}.jpg`)}" style="border-color:${PARTY[c.party] || "#999"}">
+      return `<div class="card member" data-in><img src="${photoUrl(c.photo || `members/${c.id}.jpg`)}" style="border-color:${PARTY[c.party] || "#999"};object-position:${c.focus || "50% 18%"}">
         <div><div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div></div></div>`;
     case "stages":
       return `<div class="card stages" data-in><div class="kick">${esc(c.label || "Where it stands")}</div><div class="track">${c.stages
@@ -766,17 +799,32 @@ function cardHtml(c) {
     }
     case "stat":
       return `<div class="card stat" data-in><div class="num"${typeof c.value === "number" ? ` data-count="${c.value}"` : ""}>${esc(c.value)}</div><div class="lbl">${esc(c.label)}</div></div>`;
-    case "list":
-      return `<div class="card list" data-in>${c.label ? `<div class="kick">${esc(c.label)}</div>` : ""}${c.items
+    case "list": {
+      // compact: true sets a long list in two columns
+      const rows = c.items
         .map((it, k) => {
           const [main, small] = Array.isArray(it) ? it : [it];
           return `<div class="item" data-step><i>${String(k + 1).padStart(2, "0")}</i><span>${rich(main)}${small ? `<small>${esc(small)}</small>` : ""}</span></div>`;
         })
-        .join("")}</div>`;
+        .join("");
+      return `<div class="card list${c.compact ? " compact" : ""}" data-in>${c.label ? `<div class="kick">${esc(c.label)}</div>` : ""}${c.compact ? `<div class="rows">${rows}</div>` : rows}</div>`;
+    }
     // A quote from a bill, with the words that matter highlighted
     case "doc":
       return `<div class="card doc" data-in><div class="kick">${esc(c.label)}</div><div class="q">“${rich(c.text)}”</div>${c.source ? `<div class="src">${esc(c.source)}</div>` : ""}</div>`;
     // What each side says, for a bill with real disagreement
+    case "people": {
+      // A row or grid of faces with names: [{ id | photo, name, detail, party, focus }]
+      const n = c.people.length;
+      const cols = c.cols || (n <= 4 ? n : 3);
+      const size = cols >= 4 ? 150 : cols === 3 ? 150 : 190;
+      return `<div class="card people" data-in style="--cols:${cols};--size:${size}px">${c.label ? `<div class="kick">${esc(c.label)}</div>` : ""}<div class="faces">${c.people
+        .map(
+          (f) =>
+            `<div class="face" data-step><img src="${photoUrl(f.photo || `members/${f.id}.jpg`)}" style="border-color:${PARTY[f.party] || "#999"};object-position:${f.focus || "50% 18%"}"><b>${esc(f.name)}</b>${f.detail ? `<small>${esc(f.detail)}</small>` : ""}</div>`,
+        )
+        .join("")}</div></div>`;
+    }
     case "sides":
       return `<div class="card sides" data-in>${c.sides.map((s) => `<div class="side" data-step><b>${esc(s.label)}</b><span>${esc(s.text)}</span></div>`).join("")}</div>`;
     default:
@@ -796,7 +844,7 @@ function visHtml(s, k) {
 function popHtml(p, k) {
   if (p.text) return `<div class="pop text" data-pop="${k}"><div>${rich(p.text)}</div></div>`;
   if (p.tag) return `<div class="pop tag" data-pop="${k}"><div>${esc(p.tag)}</div></div>`;
-  if (p.photo) return `<div class="pop photo" data-pop="${k}"><figure><img src="${photoUrl(p.photo)}" style="object-position:${p.focus || "50% 50%"}">${p.label ? `<figcaption>${esc(p.label)}</figcaption>` : ""}</figure></div>`;
+  if (p.photo) return `<div class="pop photo${p.corner ? " corner" : ""}" data-pop="${k}"><figure><img src="${photoUrl(p.photo)}" style="object-position:${p.focus || "50% 50%"}">${p.label ? `<figcaption>${esc(p.label)}</figcaption>` : ""}</figure></div>`;
   if (p.card) return `<div class="pop" data-pop="${k}">${cardHtml(p.card)}</div>`;
   throw new Error(`A pop needs text, tag, photo or card: ${JSON.stringify(p)}`);
 }
@@ -944,6 +992,7 @@ window.seek = async (now) => {
   if (c !== shownCap) {
     shownCap = c; cap.innerHTML = "";
     if (c >= 0) for (const w of T.captions[c].words) { const e = document.createElement("span"); e.textContent = w.w; cap.appendChild(e); }
+    cap.classList.toggle("title", c >= 0 && T.captions[c].title);
   }
   if (c >= 0) {
     const C = T.captions[c];
@@ -965,7 +1014,9 @@ window.ready = async () => {
 
 const oldCredits = JSON.parse(fs.readFileSync(path.join(PHOTOS, "credits.json"), "utf8"));
 const creditFor = (p) => (library[p] ? library[p].credit : oldCredits[p]);
-const usedPhotos = [...beats, ...beats.flatMap((b) => [...(b.then || []), ...(b.pops || [])])].map((x) => x.photo).filter(Boolean);
+const shotsAndPops = [...beats, ...beats.flatMap((b) => [...(b.then || []), ...(b.pops || [])])];
+const cardPhotos = (c) => (c ? [c.photo, ...(c.people || []).map((f) => f.photo)] : []);
+const usedPhotos = shotsAndPops.flatMap((x) => [x.photo, ...cardPhotos(x.card)]).filter(Boolean);
 const used = new Set(usedPhotos.map(creditFor).filter(Boolean));
 const credits = [used.size ? `Photos: ${[...used].join("; ")}.` : "", MUSIC ? MUSIC_CREDIT : ""].filter(Boolean).join("\n");
 fs.writeFileSync(path.join(OUT, "caption.txt"), [script.caption, credits].filter(Boolean).join("\n\n") + "\n");
