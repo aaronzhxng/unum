@@ -114,6 +114,9 @@ const CROP_TOP = Math.min(0.5, Math.max(0, Number(process.env.CROP_TOP ?? script
 // center you when you sat off to one side
 const CROP_LEFT = Math.min(0.4, Math.max(0, Number(process.env.CROP_LEFT ?? script.cropLeft ?? 0) || 0));
 const CROP_RIGHT = Math.min(0.4, Math.max(0, Number(process.env.CROP_RIGHT ?? script.cropRight ?? 0) || 0));
+// cropBottom: 0.08 (or CROP_BOTTOM) cuts that share off the bottom, which
+// sits your head lower in the frame
+const CROP_BOTTOM = Math.min(0.4, Math.max(0, Number(process.env.CROP_BOTTOM ?? script.cropBottom ?? 0) || 0));
 const CONTRAST = Math.min(100, Math.max(-100, Number(process.env.CONTRAST ?? script.contrast ?? 0) || 0));
 const WPM = Number(process.env.WPM || 175);
 const SFX = process.env.SFX !== "none";
@@ -236,18 +239,27 @@ function alignToPauses(words, t0, t1, pauses) {
   words.forEach((w, i) => {
     if (i < words.length - 1 && breakAfter(w)) breaks.push({ after: i, at: (guess[i].end + guess[i + 1].start) / 2 });
   });
+  // Breaks and pauses are matched all at once, in order, so one comma can't
+  // take the pause that belongs to the period after it. A match scores higher
+  // the closer it is, and a sentence's end scores higher than a comma (it's
+  // where you're likeliest to have stopped).
+  const gain = (b, p) => {
+    const d = Math.abs((p.from + p.to) / 2 - b.at);
+    return d > 1.2 ? -Infinity : 1.2 - d + (/[.!?]["”’)]*$/.test(words[b.after]) ? 0.6 : 0);
+  };
+  const nb = breaks.length, np = pauses.length;
+  const best = Array.from({ length: nb + 1 }, () => new Array(np + 1).fill(0));
+  for (let a = nb - 1; a >= 0; a--)
+    for (let k = np - 1; k >= 0; k--)
+      best[a][k] = Math.max(best[a + 1][k], best[a][k + 1], gain(breaks[a], pauses[k]) + best[a + 1][k + 1]);
   const anchors = [];
-  let next = 0;
-  for (const b of breaks) {
-    let best = -1;
-    for (let k = next; k < pauses.length; k++) {
-      const mid = (pauses[k].from + pauses[k].to) / 2;
-      if (Math.abs(mid - b.at) > 1.2) continue;
-      if (best < 0 || Math.abs(mid - b.at) < Math.abs((pauses[best].from + pauses[best].to) / 2 - b.at)) best = k;
-    }
-    if (best >= 0) {
-      anchors.push({ after: b.after, from: pauses[best].from, to: pauses[best].to });
-      next = best + 1;
+  for (let a = 0, k = 0; a < nb && k < np; ) {
+    if (best[a][k] === best[a + 1][k]) a++;
+    else if (best[a][k] === best[a][k + 1]) k++;
+    else {
+      anchors.push({ after: breaks[a].after, from: pauses[k].from, to: pauses[k].to });
+      a++;
+      k++;
     }
   }
   const out = [];
@@ -362,7 +374,7 @@ async function clipFor(beat, i, takeDir) {
     return { standIn: true, dur, words: estimate(words, dur - 0.15), cuts: [] };
   }
   const stat = fs.statSync(src);
-  const key = crypto.createHash("sha1").update(`${src}|${stat.size}|${stat.mtimeMs}|${CUT}|${FLIP}|${CROP_TOP}|${CROP_LEFT}|${CROP_RIGHT}|${CONTRAST}|${process.env.BREATHS || ""}|speech4`).digest("hex").slice(0, 10);
+  const key = crypto.createHash("sha1").update(`${src}|${stat.size}|${stat.mtimeMs}|${CUT}|${FLIP}|${CROP_TOP}|${CROP_LEFT}|${CROP_RIGHT}|${CROP_BOTTOM}|${CONTRAST}|${process.env.BREATHS || ""}|speech4`).digest("hex").slice(0, 10);
   const frames = path.join(OUT, "frames", `${i + 1}-${key}`);
   const raw = path.join(OUT, "audio", `${i + 1}-${key}-raw.wav`);
   const cut = path.join(OUT, "audio", `${i + 1}-${key}.wav`);
@@ -372,7 +384,7 @@ async function clipFor(beat, i, takeDir) {
   if (!fs.existsSync(frames)) {
     console.log(`  clip ${i + 1}: frames`);
     fs.mkdirSync(frames + "-tmp", { recursive: true });
-    await ff("-i", src, "-vf", `fps=${FPS},${FLIP ? "hflip," : ""}${CROP_TOP || CROP_LEFT || CROP_RIGHT ? `crop=iw*${1 - CROP_LEFT - CROP_RIGHT}:ih*${1 - CROP_TOP}:iw*${CROP_LEFT}:ih*${CROP_TOP},` : ""}${CONTRAST ? `eq=contrast=${(1 + CONTRAST / 100).toFixed(2)},` : ""}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`, "-q:v", "3", path.join(frames + "-tmp", "%05d.jpg"));
+    await ff("-i", src, "-vf", `fps=${FPS},${FLIP ? "hflip," : ""}${CROP_TOP || CROP_LEFT || CROP_RIGHT || CROP_BOTTOM ? `crop=iw*${1 - CROP_LEFT - CROP_RIGHT}:ih*${1 - CROP_TOP - CROP_BOTTOM}:iw*${CROP_LEFT}:ih*${CROP_TOP},` : ""}${CONTRAST ? `eq=contrast=${(1 + CONTRAST / 100).toFixed(2)},` : ""}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`, "-q:v", "3", path.join(frames + "-tmp", "%05d.jpg"));
     fs.renameSync(frames + "-tmp", frames);
   }
   if (fs.existsSync(cut) && fs.existsSync(meta)) return { file: cut, frames, ...JSON.parse(fs.readFileSync(meta, "utf8")) };
@@ -690,14 +702,14 @@ mark { background: var(--blue); color: #fff; padding: 0 .1em; border-radius: .08
 .member { display: flex; align-items: center; gap: 34px; padding-right: 54px; }
 .member img { width: 170px; height: 170px; border-radius: 50%; object-fit: cover; object-position: 50% 18%; border: 7px solid; }
 .member .nm { font: 800 50px/1.05 Inter, sans-serif; letter-spacing: -0.01em; }
-.member .dt { margin-top: 12px; font: 500 28px "DM Mono", monospace; color: var(--gray); }
+.member .dt { margin-top: 12px; font: 600 30px/1.2 Inter, sans-serif; color: var(--gray); }
 .stages { width: 100%; }
 .track { display: flex; margin-top: 30px; }
 .step { flex: 1; display: flex; flex-direction: column; align-items: center; text-align: center; position: relative; }
 .step::before { content: ""; position: absolute; top: 21px; left: -50%; width: 100%; height: 6px; background: var(--line); z-index: 0; }
 .step:first-child::before { display: none; }
 .step.done::before, .step.current::before { background: var(--blue); }
-.dot { width: 48px; height: 48px; border-radius: 50%; border: 6px solid var(--line); background: var(--paper); z-index: 1;
+.dot { position: relative; width: 48px; height: 48px; border-radius: 50%; border: 6px solid var(--line); background: var(--paper); z-index: 1;
   display: flex; align-items: center; justify-content: center; color: #fff; font: 800 26px Inter; }
 .done .dot { background: var(--blue); border-color: var(--blue); }
 .current .dot { border-color: var(--blue); }
@@ -714,6 +726,8 @@ mark { background: var(--blue); color: #fff; padding: 0 .1em; border-radius: .08
 .stat { display: flex; align-items: center; gap: 34px; padding-right: 54px; }
 .stat .num { font: 900 170px/0.9 Fraunces, serif; color: var(--blue); letter-spacing: -0.03em; white-space: nowrap; }
 .stat .lbl { font: 800 46px/1.1 Inter, sans-serif; max-width: 520px; }
+.stat.long .num { font-size: 124px; }
+.stat.long .lbl { font-size: 40px; }
 .list { width: 100%; padding-top: 26px; padding-bottom: 26px; }
 .item { display: flex; gap: 22px; align-items: baseline; padding: 16px 0; border-top: 2px solid var(--line); font: 700 36px/1.2 Inter, sans-serif; }
 .item:first-of-type { border-top: 0; }
@@ -734,7 +748,7 @@ mark { background: var(--blue); color: #fff; padding: 0 .1em; border-radius: .08
 .face { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .face img { width: var(--size); height: var(--size); border-radius: 50%; object-fit: cover; border: 6px solid; background: #ddd; }
 .face b { margin-top: 12px; font: 800 28px/1.1 Inter, sans-serif; }
-.face small { margin-top: 6px; font: 500 22px/1.2 "DM Mono", monospace; color: var(--gray); }
+.face small { margin-top: 6px; font: 600 24px/1.2 Inter, sans-serif; color: var(--gray); }
 .list.compact { padding: 30px 36px; }
 .list.compact .rows { display: grid; grid-template-columns: 1fr 1fr; column-gap: 26px; margin-top: 14px; }
 .list.compact .item { font: 700 28px/1.15 Inter, sans-serif; padding: 13px 0; gap: 14px; border-top: 2px solid var(--line); }
@@ -754,6 +768,9 @@ mark { background: var(--blue); color: #fff; padding: 0 .1em; border-radius: .08
 .pop.photo.corner > figure { padding: 10px 10px 14px; border-radius: 18px; transform: rotate(3deg); }
 .pop.photo.corner img { width: 300px; height: 360px; border-radius: 10px; }
 .pop.photo.corner figcaption { margin-top: 8px; font-size: 24px; }
+.pop.photo.corner.big { top: 290px; }
+.pop.photo.corner.big img { width: 380px; height: 450px; }
+.pop.photo.corner.big figcaption { font-size: 30px; }
 .pop .card { margin-top: 0; }
 /* The rest */
 .top { position: absolute; left: 70px; right: 70px; top: 196px; display: flex; align-items: center; gap: 18px; z-index: 5;
@@ -787,7 +804,7 @@ function cardHtml(c) {
         <div><div class="nm">${esc(c.name)}</div><div class="dt">${esc(c.detail)}</div></div></div>`;
     case "stages":
       return `<div class="card stages" data-in><div class="kick">${esc(c.label || "Where it stands")}</div><div class="track">${c.stages
-        .map((s) => `<div class="step ${s.status}" data-step><div class="dot">${s.status === "done" ? "✓" : ""}</div><span>${esc(s.label)}</span></div>`)
+        .map((s, k, all) => `<div class="step ${s.status}" data-step style="z-index:${all.length - k}"><div class="dot">${s.status === "done" ? "✓" : ""}</div><span>${esc(s.label)}</span></div>`)
         .join("")}</div></div>`;
     case "vote": {
       const yea = c.yea / (c.yea + c.nay);
@@ -798,7 +815,7 @@ function cardHtml(c) {
         ${c.bill ? `<div class="bill">${esc(c.bill)}</div>` : ""}</div>`;
     }
     case "stat":
-      return `<div class="card stat" data-in><div class="num"${typeof c.value === "number" ? ` data-count="${c.value}"` : ""}>${esc(c.value)}</div><div class="lbl">${esc(c.label)}</div></div>`;
+      return `<div class="card stat${String(c.value).length > 5 ? " long" : ""}" data-in><div class="num"${typeof c.value === "number" ? ` data-count="${c.value}"` : ""}>${esc(c.value)}</div><div class="lbl">${esc(c.label)}</div></div>`;
     case "list": {
       // compact: true sets a long list in two columns
       const rows = c.items
@@ -844,7 +861,7 @@ function visHtml(s, k) {
 function popHtml(p, k) {
   if (p.text) return `<div class="pop text" data-pop="${k}"><div>${rich(p.text)}</div></div>`;
   if (p.tag) return `<div class="pop tag" data-pop="${k}"><div>${esc(p.tag)}</div></div>`;
-  if (p.photo) return `<div class="pop photo${p.corner ? " corner" : ""}" data-pop="${k}"><figure><img src="${photoUrl(p.photo)}" style="object-position:${p.focus || "50% 50%"}">${p.label ? `<figcaption>${esc(p.label)}</figcaption>` : ""}</figure></div>`;
+  if (p.photo) return `<div class="pop photo${p.corner ? " corner" : ""}${p.big ? " big" : ""}" data-pop="${k}"><figure><img src="${photoUrl(p.photo)}" style="object-position:${p.focus || "50% 50%"}">${p.label ? `<figcaption>${esc(p.label)}</figcaption>` : ""}</figure></div>`;
   if (p.card) return `<div class="pop" data-pop="${k}">${cardHtml(p.card)}</div>`;
   throw new Error(`A pop needs text, tag, photo or card: ${JSON.stringify(p)}`);
 }
@@ -1013,7 +1030,14 @@ window.ready = async () => {
 // ---------------------------------------------------------------------------
 
 const oldCredits = JSON.parse(fs.readFileSync(path.join(PHOTOS, "credits.json"), "utf8"));
-const creditFor = (p) => (library[p] ? library[p].credit : oldCredits[p]);
+// Photos of officials (photos/officials/, kept on this computer only) carry
+// their credits in its people.json; a copy elsewhere under the same file name
+// is credited the same way
+const OFFICIALS = path.join(PHOTOS, "officials", "people.json");
+const officialCredits = fs.existsSync(OFFICIALS)
+  ? Object.fromEntries(Object.values(JSON.parse(fs.readFileSync(OFFICIALS, "utf8"))).flatMap((o) => o.photos.map((ph) => [ph.file, ph.credit])))
+  : {};
+const creditFor = (p) => (library[p] ? library[p].credit : oldCredits[p] ?? officialCredits[path.basename(p)]);
 const shotsAndPops = [...beats, ...beats.flatMap((b) => [...(b.then || []), ...(b.pops || [])])];
 const cardPhotos = (c) => (c ? [c.photo, ...(c.people || []).map((f) => f.photo)] : []);
 const usedPhotos = shotsAndPops.flatMap((x) => [x.photo, ...cardPhotos(x.card)]).filter(Boolean);

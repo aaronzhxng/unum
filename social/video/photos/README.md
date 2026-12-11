@@ -20,3 +20,23 @@ the artist's copyright, so stick to buildings, rooms and skylines.
 
 Larger copies of any Highsmith photo: `https://tile.loc.gov/image-services/iiif/service:pnp:highsm:<folder>:<number>/full/,2400/0/default.jpg`,
 where the folder is the number rounded down to the hundred (`12500:12503`).
+
+## Officials (on this computer only)
+
+`officials/` holds photos of every member of Congress, the Supreme Court and
+the President's cabinet, unpacked from the shared Drive zip. It stays out of
+git, so copy it onto each computer that renders videos.
+
+- `officials/congress/`: senators, representatives, delegates and the
+  resident commissioner
+- `officials/executive/`: the President, Vice President and cabinet-level
+  officials
+- `officials/court/`: the justices
+- `officials/people.json`: each person's role, party and state, and each
+  photo's credit and source
+
+A script can use one straight from there
+(`photo: "officials/congress/jeffries-hakeem-J000294-1.jpg"`), and its
+credit goes in the caption from `people.json`. Before committing a script,
+copy the photos it uses into `members/` or `people/` so the video still
+renders on a computer without `officials/`.

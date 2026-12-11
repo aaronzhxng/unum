@@ -33,7 +33,7 @@ export default {
   // Same camera setup as the other talking-head videos
   flip: true,
   cropTop: 0.09,
-  cropLeft: 0.06,
+  cropBottom: 0.08,
   speed: 1.1,
   caption:
     "Boxing is the only professional sport Congress regulates, and it just got its first new federal boxing law in over 25 years. The Muhammad Ali American Boxing Revival Act lets a new kind of company, a Unified Boxing Organization, sign fighters, promote fights, rank boxers and award its own titles, much like the UFC. The 2000 Ali Act, which keeps promoters separate from the groups that rank fighters, stays in place for everyone else.\n\nIn return, UBOs have to meet new standards: at least $200 per scheduled round, at least $50,000 in medical insurance, limits on contract length, drug testing, and regular brain scans. Supporters, including UFC CEO Dana White, say it gives fighters more options and protections. Critics, including promoter Bob Arum and the WBC, say it lets one company control what the 2000 law split apart.\n\nThe House passed it in March, the Senate passed a revised version by unanimous consent, the House agreed, and the President signed it on December 10. The new rules start about 240 days later.\n\nSources: Congress.gov and the enrolled bill text, the White House, Rep. Brian Jack, Senate Commerce Committee, ESPN, BoxingInsider.\n\nEvery bill that moved this week is in Congress Weekly, free at unuminitiative.com/newsletter.\n\n#congress #boxing #muhammadali #civics",
@@ -48,6 +48,7 @@ export default {
         {
           photo: "ali-1967.jpg",
           corner: true,
+          big: true,
           focus: "50% 30%",
           label: "Muhammad Ali",
         },
@@ -155,7 +156,7 @@ export default {
             id: "J000311",
             party: "R",
             name: "Rep. Brian Jack",
-            detail: "R-Ga. · Sponsor",
+            detail: "R-Georgia · Sponsor",
           },
           {
             id: "C001098",
@@ -167,31 +168,30 @@ export default {
             id: "D000629",
             party: "D",
             name: "Rep. Sharice Davids",
-            detail: "D-Kan.",
+            detail: "D-Kansas",
           },
           {
             id: "R000608",
             party: "D",
             name: "Sen. Jacky Rosen",
-            detail: "D-Nev.",
+            detail: "D-Nevada",
           },
         ],
-        cols: 2,
+        cols: 4,
       },
     },
     {
       // ESPN and BoxingInsider: Dana White leads Zuffa Boxing; TKO's Mark
       // Shapiro said Zuffa would become a UBO "in time"
       say: "One of its biggest backers is UFC CEO Dana White, whose new boxing company says it plans to become one of these UBOs.",
-      shot: "split",
-      look: "paper",
-      card: {
-        type: "member",
-        photo: "people/dana-white.jpg",
-        focus: "45% 30%",
-        name: "Dana White",
-        detail: "CEO, UFC · Zuffa Boxing",
-      },
+      pops: [
+        {
+          at: "UFC CEO",
+          photo: "people/dana-white.jpg",
+          focus: "50% 30%",
+          label: "Dana White, CEO of the UFC",
+        },
+      ],
     },
     {
       // Supporters: White ("the system that runs the sport is broken"; "more
@@ -261,13 +261,13 @@ export default {
       },
       pops: [
         {
-          at: "the President",
+          at: "December 10",
           photo: "people/donald-trump.jpg",
           focus: "50% 25%",
           label: "President Donald Trump",
           until: "The new rules",
         },
-        { at: "next summer", tag: "Rules start in about 240 days" },
+        { at: "The new rules", tag: "Rules start in about 240 days" },
       ],
     },
     {
