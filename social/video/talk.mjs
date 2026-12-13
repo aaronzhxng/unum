@@ -492,7 +492,9 @@ let clock = LEAD;
 const timeline = beats.map((b, i) => {
   const c = clips[i];
   const start = clock;
-  clock += c.dur + (b.pause ?? GAP);
+  // A voice-only end card slides up half a second before its line, so the
+  // line before it gets that much more room and its last words stay in view
+  clock += c.dur + (b.pause ?? (beats[i + 1]?.outro && beats[i + 1].say ? 0.55 : GAP));
   return {
     start,
     end: start + c.dur,
@@ -754,6 +756,8 @@ mark { background: var(--blue); color: #fff; padding: 0 .1em; border-radius: .08
 .list.compact .item { font: 700 28px/1.15 Inter, sans-serif; padding: 13px 0; gap: 14px; border-top: 2px solid var(--line); }
 .list.compact .item i { font-size: 22px; }
 .list.compact .item:nth-child(-n+2) { border-top: 0; }
+/* A long compact list (more than 14 items) gets tighter rows */
+.list.compact.many .item { font-size: 25px; padding: 9px 0; }
 /* Callouts over you */
 .pop { position: absolute; left: 70px; right: 70px; top: 310px; display: flex; justify-content: center; opacity: 0; z-index: 4; }
 .pop.text > div { font: 900 96px/1.04 Fraunces, serif; letter-spacing: -0.02em; text-align: center; color: #fff;
@@ -817,14 +821,15 @@ function cardHtml(c) {
     case "stat":
       return `<div class="card stat${String(c.value).length > 5 ? " long" : ""}" data-in><div class="num"${typeof c.value === "number" ? ` data-count="${c.value}"` : ""}>${esc(c.value)}</div><div class="lbl">${esc(c.label)}</div></div>`;
     case "list": {
-      // compact: true sets a long list in two columns
+      // compact: true sets a long list in two columns; plain: true drops the
+      // row numbers (for lists that have their own, like bill numbers)
       const rows = c.items
         .map((it, k) => {
           const [main, small] = Array.isArray(it) ? it : [it];
-          return `<div class="item" data-step><i>${String(k + 1).padStart(2, "0")}</i><span>${rich(main)}${small ? `<small>${esc(small)}</small>` : ""}</span></div>`;
+          return `<div class="item" data-step>${c.plain ? "" : `<i>${String(k + 1).padStart(2, "0")}</i>`}<span>${rich(main)}${small ? `<small>${esc(small)}</small>` : ""}</span></div>`;
         })
         .join("");
-      return `<div class="card list${c.compact ? " compact" : ""}" data-in>${c.label ? `<div class="kick">${esc(c.label)}</div>` : ""}${c.compact ? `<div class="rows">${rows}</div>` : rows}</div>`;
+      return `<div class="card list${c.compact ? " compact" : ""}${c.compact && c.items.length > 14 ? " many" : ""}" data-in>${c.label ? `<div class="kick">${esc(c.label)}</div>` : ""}${c.compact ? `<div class="rows">${rows}</div>` : rows}</div>`;
     }
     // A quote from a bill, with the words that matter highlighted
     case "doc":
