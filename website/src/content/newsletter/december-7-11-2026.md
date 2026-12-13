@@ -1,5 +1,4 @@
 ---
-draft: true
 week: December 7–11
 date: 2026-12-14
 headline: "Congress keeps the government open, and the House votes again on Iran"
