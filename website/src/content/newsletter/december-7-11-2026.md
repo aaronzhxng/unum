@@ -252,7 +252,7 @@ sections:
         sponsor: "Rep. Debbie Dingell (D-MI-6)"
         sponsorId: D000624
         when: { label: "Passed the Senate", date: 2026-12-10 }
-        summary: "This bill allows the commemorative work for women who worked on the home front during World War II to be located in either (1) the Reserve, an area that generally extends from the United States Capitol to the Lincoln Memorial, and from the White House to the Jefferson Memorial; or (2) the area just outside the Reserve, known as Area I. (This map shows the Reserve in red and Area I in yellow.)"
+        summary: "This bill allows the commemorative work for women who worked on the home front during World War II to be located in either (1) the Reserve, an area that generally extends from the United States Capitol to the Lincoln Memorial, and from the White House to the Jefferson Memorial; or (2) the area just outside the Reserve, known as Area I."
         committees:
           - { name: "House Natural Resources Committee", status: reported, date: 2025-09-15 }
           - { name: "Senate Energy and Natural Resources Committee", status: discharged, date: 2026-12-10 }
