@@ -4,6 +4,10 @@ week: December 7–11
 date: 2026-12-14
 headline: "Congress keeps the government open, and the House votes again on Iran"
 description: "Congress sent the President a bill funding the government through March 19, the House passed another Iran war powers resolution 213 to 208, and the President signed seven bills, including the Muhammad Ali boxing bill."
+cover:
+  src: "/newsletter/covers/december-7-11-2026.jpg"
+  alt: "The Capitol Christmas tree lit with gold lights in front of the U.S. Capitol at night."
+  credit: "Carol M. Highsmith, Library of Congress"
 stats:
   signed: 7
   passedBoth: 69
@@ -272,8 +276,4 @@ sections:
 signoff: Justin and Aaron at Unum Initiative
 ---
 
-Good morning. On Friday, the day government funding was set to run out, the Senate voted 82 to 14 to send the President a bill that keeps most of the government funded through March 19, 2027. It fully funds Congress, military construction, and Veterans Affairs for the year, extends expiring programs in areas like Medicare and public health, and keeps the bill's original purpose: protecting people with disabilities from being denied organ transplants.
-
-On Thursday, the House passed another resolution directing the President to remove U.S. forces from hostilities with Iran, 213 to 208, with four Republicans joining 209 Democrats. It now goes to the Senate, which passed a similar resolution in June but has rejected two since September.
-
-The President signed seven bills. On Thursday, he signed the Muhammad Ali American Boxing Revival Act, which creates new boxing organizations with pay, contract, and medical insurance standards for fighters. The other six, signed Wednesday, include safety standards for e-bike batteries and tax relief for Americans held hostage abroad. As Congress cleared bills before the end of the year, 69 passed both chambers, 30 came out of committee, and 277 bills and resolutions were introduced.
+Good morning. On Friday, the day government funding was set to run out, the Senate voted 82 to 14 to send the President a bill that keeps most of the government funded through March 19, 2027. On Thursday, the House passed another resolution directing the President to remove U.S. forces from hostilities with Iran, 213 to 208, with four Republicans joining 209 Democrats. The President signed seven bills. On Thursday, he signed the Muhammad Ali American Boxing Revival Act. The other six, signed Wednesday, include safety standards for e-bike batteries and tax relief for Americans held hostage abroad. As Congress cleared bills before the end of the year, 69 passed both chambers, 30 came out of committee, and 277 bills and resolutions were introduced.
