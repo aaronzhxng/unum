@@ -1,14 +1,14 @@
 {
-  "weekOf": "2026-04-20",
-  "weekEnd": "2026-04-26",
+  "weekOf": "2026-12-7",
+  "weekEnd": "2026-12-13",
   "bills": [
     {
-      "billId": "s3971",
-      "note": "This  bill expands the requirements for federal agencies to evaluate the security risks of the small businesses that apply for awards under the programs."
+      "billId": "hr2347",
+      "note": "This bill reforms the Federal permitting process by streamlining requirements, expands Federal authority over interstate electricity transmission, and expedites energy projects."
     },
     {
-      "billId": "hr3633",
-      "note": "This bill establishes a regulatory framework for digital commodities, defined by the bill as digital assets that rely upon a blockchain for their value."
+      "billId": "hr2478",
+      "note": "This bill establishes procedures for delaying the redemption of certain securities if an investment company or agent believes that an older individual or an individual with certain impairments has been financially exploited."
     }
   ]
 }

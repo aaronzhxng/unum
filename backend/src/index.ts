@@ -3,9 +3,108 @@ import cors from "cors";
 import dotenv from "dotenv";
 import express, { NextFunction, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
-import { runCronJob, startCronScheduler } from "./cron";
+import fs from "fs";
+import path from "path";
+import { runCronJob, runCronJobForToken, startCronScheduler } from "./cron";
 import db from "./db";
+import { loadMemberDetails, loadMemberList, MemberKind, startMemberWarmUp } from "./memberLegislation";
+import compression from "compression";
+import { billsChangedSince, billsPage, changesAfter, seqBeforeDate, startBillStore, storeReady } from "./billStore";
+import { committeesJson, refreshCommittees, startCommitteeRefresh } from "./committees";
+
+// Load zip-to-districts crosswalk
+const zipDistrictMap = new Map<string, { state: string; district: number }[]>();
+
+const csvPath = path.join(__dirname, "../data/zccd.csv");
+const csvLines = fs.readFileSync(csvPath, "utf-8").split("\n");
+for (const line of csvLines.slice(1)) {
+  const [stateFips, stateAbbr, zcta, district] = line.trim().split(",");
+  if (!stateAbbr || !zcta || !district) continue;
+  const districtNum = parseInt(district.trim(), 10);
+  if (isNaN(districtNum)) continue;
+  if (!zipDistrictMap.has(zcta)) zipDistrictMap.set(zcta, []);
+  zipDistrictMap
+    .get(zcta)!
+    .push({ state: stateAbbr.trim(), district: districtNum });
+}
+
 dotenv.config();
+
+// Default 20s timeout on all Congress.gov API calls — prevents infinite hangs
+// when their servers are slow or rate-limiting. Per-call timeouts override this.
+axios.defaults.timeout = 20000;
+
+// ─── Congress.gov response cache (SQLite-backed, survives deploys) ────────────
+const CONGRESS_CACHE_TTL = 30 * 60 * 1000; // 30 minutes — for search/bill detail endpoints
+const VOTE_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours — vote records are permanent
+const COSPONSOR_CACHE_TTL = 12 * 60 * 60 * 1000; // 12 hours — cosponsors rarely change
+const memoryCache = new Map<string, { data: any; timestamp: number }>();
+
+function getCached(key: string, ttl: number = CONGRESS_CACHE_TTL): any | null {
+  // Check memory cache first (fastest)
+  const mem = memoryCache.get(key);
+  if (mem) {
+    if (Date.now() - mem.timestamp < ttl) return mem.data;
+    memoryCache.delete(key);
+  }
+
+  // Fall back to SQLite cache (survives restarts)
+  try {
+    const row = db
+      .prepare(`SELECT data, cached_at FROM congress_cache WHERE cache_key = ?`)
+      .get(key) as { data: string; cached_at: number } | undefined;
+
+    if (!row) return null;
+    if (Date.now() - row.cached_at > ttl) {
+      db.prepare(`DELETE FROM congress_cache WHERE cache_key = ?`).run(key);
+      return null;
+    }
+
+    const parsed = JSON.parse(row.data);
+    // Warm memory cache so next request is instant
+    memoryCache.set(key, { data: parsed, timestamp: row.cached_at });
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function setCache(key: string, data: any): void {
+  const now = Date.now();
+
+  // Write to memory cache
+  if (memoryCache.size > 1000) {
+    const oldestKey = memoryCache.keys().next().value as string;
+    memoryCache.delete(oldestKey);
+  }
+  memoryCache.set(key, { data, timestamp: now });
+
+  // Write to SQLite cache
+  try {
+    db.prepare(
+      `
+      INSERT INTO congress_cache (cache_key, data, cached_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(cache_key) DO UPDATE SET
+        data = excluded.data,
+        cached_at = excluded.cached_at
+    `,
+    ).run(key, JSON.stringify(data), now);
+  } catch (err) {
+    console.error("SQLite cache write failed:", err);
+  }
+}
+
+// Clean up entries older than 7 days — keeps officials (24h TTL) and member
+// legislation (24h TTL) warm across restarts without unbounded growth
+try {
+  const deleted = db
+    .prepare(`DELETE FROM congress_cache WHERE cached_at < ?`)
+    .run(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  if (deleted.changes > 0) {
+    console.log(`Cleared ${deleted.changes} expired cache entries`);
+  }
+} catch {}
 
 const app = express();
 app.set("trust proxy", 1); // trust Railway's proxy
@@ -31,11 +130,12 @@ app.use(
     origin: ["https://unum-production.up.railway.app"],
   }),
 );
+app.use(compression());
 app.use(express.json({ limit: "50kb" }));
 
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: 500,
 });
 app.use(globalLimiter);
 
@@ -46,7 +146,7 @@ const reportLimiter = rateLimit({
 
 const congressProxyLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 5,
+  max: 30,
 });
 
 const pushTokenLimiter = rateLimit({
@@ -61,8 +161,29 @@ app.get("/health", (req, res) => {
 let billsCache: { data: any; timestamp: number } | null = null;
 const BILLS_CACHE_TTL = 60 * 60 * 1000;
 
+// How phones stay current, from the backend's own copy of the bills, in small
+// batches so an interrupted sync picks up where it stopped.
+//   ?offset=N    every bill, newest first, for a new install
+//   ?after=SEQ   what changed after a batch's cursor
+//   ?since=DATE  the same, for a phone that only knows the day it last synced
+app.get("/api/bills/sync", (req, res) => {
+  if (!storeReady()) return res.status(503).json({ error: "Bill store is not ready" });
+  const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 1000);
+  if (req.query.offset !== undefined) {
+    return res.json(billsPage(Math.max(Number(req.query.offset) || 0, 0), limit));
+  }
+  const after = req.query.since
+    ? seqBeforeDate(String(req.query.since))
+    : Math.max(Number(req.query.after) || 0, 0);
+  res.json(changesAfter(after, limit));
+});
+
 app.get("/api/bills", async (req, res) => {
   const since = req.query.since as string | undefined;
+
+  // Answered from the backend's own copy once it is ready, for app versions
+  // that still ask for everything at once
+  if (storeReady()) return res.json(billsChangedSince(since));
 
   // Delta sync: if ?since=date is provided, skip cache and fetch only updated bills
   if (!since) {
@@ -236,6 +357,10 @@ app.get("/api/bills/policy-areas", (req, res) => {
 });
 
 app.get("/api/bills/featured", async (req, res) => {
+  const cacheKey = `featured:${FEATURED_BILLS.weekOf}`;
+  const cached = getCached(cacheKey, 60 * 60 * 1000); // 1 hour
+  if (cached) return res.json(cached);
+
   try {
     const results = await Promise.allSettled(
       FEATURED_BILLS.bills.map(async (entry) => {
@@ -267,11 +392,13 @@ app.get("/api/bills/featured", async (req, res) => {
     const bills = results
       .filter((r) => r.status === "fulfilled" && r.value !== null)
       .map((r) => (r as PromiseFulfilledResult<any>).value);
-    res.json({
+    const responseData = {
       bills,
       weekOf: FEATURED_BILLS.weekOf,
       weekEnd: FEATURED_BILLS.weekEnd,
-    });
+    };
+    if (bills.length > 0) setCache(cacheKey, responseData);
+    res.json(responseData);
   } catch (error) {
     console.error("Error fetching featured bills:", error);
     res.status(500).json({ error: "Failed to fetch featured bills" });
@@ -341,6 +468,10 @@ app.get("/api/bills/:billId", async (req, res) => {
     if (!match)
       return res.status(400).json({ error: "Invalid bill ID format" });
 
+    const cacheKey = `bill-${congress}-${billId}`;
+    const cached = getCached(cacheKey);
+    if (cached) return res.json(cached);
+
     const billType = match[1].toLowerCase();
     const billNumber = match[2];
 
@@ -352,6 +483,7 @@ app.get("/api/bills/:billId", async (req, res) => {
       },
     );
 
+    setCache(cacheKey, response.data);
     res.json(response.data);
   } catch (error) {
     console.error("Error fetching bill:", error);
@@ -367,7 +499,9 @@ app.get("/api/bills/:billId/summaries", async (req, res) => {
     const match = billId.match(/^([a-z]+)(\d+)$/i);
     if (!match)
       return res.status(400).json({ error: "Invalid bill ID format" });
-
+    const cacheKey = `summaries-${congress}-${billId}`;
+    const cached = getCached(cacheKey);
+    if (cached) return res.json(cached);
     const billType = match[1].toLowerCase();
     const billNumber = match[2];
 
@@ -378,7 +512,7 @@ app.get("/api/bills/:billId/summaries", async (req, res) => {
         params: { format: "json" },
       },
     );
-
+    setCache(cacheKey, response.data);
     res.json(response.data);
   } catch (error) {
     console.error("Error fetching summaries:", error);
@@ -394,7 +528,9 @@ app.get("/api/bills/:billId/actions", async (req, res) => {
     const match = billId.match(/^([a-z]+)(\d+)$/i);
     if (!match)
       return res.status(400).json({ error: "Invalid bill ID format" });
-
+    const cacheKey = `actions-${congress}-${billId}`;
+    const cached = getCached(cacheKey);
+    if (cached) return res.json(cached);
     const billType = match[1].toLowerCase();
     const billNumber = match[2];
 
@@ -415,7 +551,10 @@ app.get("/api/bills/:billId/actions", async (req, res) => {
       hasMore = response.data.pagination?.next != null;
       offset += limit;
     }
-
+    setCache(cacheKey, {
+      actions: allActions,
+      pagination: { count: allActions.length },
+    });
     res.json({ actions: allActions, pagination: { count: allActions.length } });
   } catch (error) {
     console.error("Error fetching actions:", error);
@@ -431,7 +570,9 @@ app.get("/api/bills/:billId/amendments", async (req, res) => {
     const match = billId.match(/^([a-z]+)(\d+)$/i);
     if (!match)
       return res.status(400).json({ error: "Invalid bill ID format" });
-
+    const cacheKey = `amendments-${congress}-${billId}`;
+    const cached = getCached(cacheKey);
+    if (cached) return res.json(cached);
     const billType = match[1].toLowerCase();
     const billNumber = match[2];
 
@@ -452,7 +593,10 @@ app.get("/api/bills/:billId/amendments", async (req, res) => {
       hasMore = response.data.pagination?.next != null;
       offset += limit;
     }
-
+    setCache(cacheKey, {
+      amendments: allAmendments,
+      pagination: { count: allAmendments.length },
+    });
     res.json({
       amendments: allAmendments,
       pagination: { count: allAmendments.length },
@@ -492,26 +636,38 @@ app.get("/api/bills/:billId/votes", async (req, res) => {
     const match = billId.match(/^([a-z]+)(\d+)$/i);
     if (!match)
       return res.status(400).json({ error: "Invalid bill ID format" });
-
+    const cacheKey = `votes-${congress}-${billId}`;
+    const cached = getCached(cacheKey, VOTE_CACHE_TTL);
+    if (cached) return res.json(cached);
     const billType = match[1].toLowerCase();
     const billNumber = match[2];
 
-    let allActions: any[] = [];
-    let offset = 0;
-    const limit = 250;
-    let hasMore = true;
+    // Reuse already-fetched actions if the actions tab was visited first
+    const actionsCacheKey = `actions-${congress}-${billId}`;
+    const cachedActions = getCached(actionsCacheKey);
 
-    while (hasMore) {
-      const response = await axios.get(
-        `https://api.congress.gov/v3/bill/${congress}/${billType}/${billNumber}/actions`,
-        {
-          headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-          params: { offset, limit, format: "json" },
-        },
-      );
-      allActions = allActions.concat(response.data.actions || []);
-      hasMore = response.data.pagination?.next != null;
-      offset += limit;
+    let allActions: any[] = [];
+    if (cachedActions?.actions) {
+      allActions = cachedActions.actions;
+    } else {
+      let offset = 0;
+      const limit = 250;
+      let hasMore = true;
+
+      while (hasMore) {
+        const response = await axios.get(
+          `https://api.congress.gov/v3/bill/${congress}/${billType}/${billNumber}/actions`,
+          {
+            headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
+            params: { offset, limit, format: "json" },
+          },
+        );
+        allActions = allActions.concat(response.data.actions || []);
+        hasMore = response.data.pagination?.next != null;
+        offset += limit;
+      }
+      // Populate the actions cache so the actions tab is instant next visit
+      setCache(actionsCacheKey, { actions: allActions, pagination: { count: allActions.length } });
     }
 
     const recordedVotes: any[] = [];
@@ -579,6 +735,8 @@ app.get("/api/bills/:billId/votes", async (req, res) => {
         lastName: string;
         party: string;
         vote: string;
+        state?: string;
+        district?: string;
       }[] = [];
       const get = (tag: string) => {
         const m = xml.match(
@@ -616,8 +774,10 @@ app.get("/api/bills/:billId/votes", async (req, res) => {
             inner.match(/<first_name>(.*?)<\/first_name>/i)?.[1]?.trim() ?? "";
           const lastName =
             inner.match(/<last_name>(.*?)<\/last_name>/i)?.[1]?.trim() ?? "";
+          const state =
+            inner.match(/<state>(.*?)<\/state>/i)?.[1]?.trim() ?? "";
           if (firstName || lastName) {
-            members.push({ firstName, lastName, party, vote: voteCast });
+            members.push({ firstName, lastName, party, vote: voteCast, state: state || undefined });
           }
           if (party === "D") {
             dem.yea += isYea ? 1 : 0;
@@ -699,9 +859,13 @@ app.get("/api/bills/:billId/votes", async (req, res) => {
           const nameParts = nameAttr.split(",").map((s: string) => s.trim());
           const lastName = nameParts[0] ?? "";
           const firstName = nameParts[1] ?? "";
+          const state =
+            inner.match(/<legislator[^>]*\bstate="([^"]*)"[^>]*>/i)?.[1]?.trim() ?? "";
+          const district =
+            inner.match(/<legislator[^>]*\bdistrict="([^"]*)"[^>]*>/i)?.[1]?.trim() ?? "";
 
           if (lastName) {
-            members.push({ firstName, lastName, party, vote: voteCast });
+            members.push({ firstName, lastName, party, vote: voteCast, state: state || undefined, district: district || undefined });
           }
         }
 
@@ -761,6 +925,7 @@ app.get("/api/bills/:billId/votes", async (req, res) => {
       .filter((r) => r.status === "fulfilled")
       .map((r) => (r as PromiseFulfilledResult<any>).value);
 
+    setCache(cacheKey, { votes, voiceVotes: [] });
     res.json({ votes, voiceVotes: [] });
   } catch (error) {
     console.error("Error fetching votes:", error);
@@ -776,7 +941,9 @@ app.get("/api/bills/:billId/cosponsors", async (req, res) => {
     const match = billId.match(/^([a-z]+)(\d+)$/i);
     if (!match)
       return res.status(400).json({ error: "Invalid bill ID format" });
-
+    const cacheKey = `cosponsors-${congress}-${billId}`;
+    const cached = getCached(cacheKey, COSPONSOR_CACHE_TTL);
+    if (cached) return res.json(cached);
     const billType = match[1].toLowerCase();
     const billNumber = match[2];
 
@@ -809,7 +976,7 @@ app.get("/api/bills/:billId/cosponsors", async (req, res) => {
       role: c.district ? `Rep, ${c.state} ${c.district}` : `Sen, ${c.state}`,
       photoUrl: `https://bioguide.congress.gov/bioguide/photo/${c.bioguideId[0]}/${c.bioguideId}.jpg`,
     }));
-
+    setCache(cacheKey, { cosponsors: enriched, count: enriched.length });
     res.json({ cosponsors: enriched, count: enriched.length });
   } catch (error) {
     console.error("Error fetching cosponsors:", error);
@@ -819,6 +986,11 @@ app.get("/api/bills/:billId/cosponsors", async (req, res) => {
 
 // Get officials
 app.get("/api/officials", async (req, res) => {
+  const cacheKey = "officials-all";
+  const OFFICIALS_TTL = 24 * 60 * 60 * 1000; // 24 hours — roster changes rarely
+  const cached = getCached(cacheKey, OFFICIALS_TTL);
+  if (cached) return res.json(cached);
+
   try {
     let allMembers: any[] = [];
     let offset = 0;
@@ -841,177 +1013,58 @@ app.get("/api/officials", async (req, res) => {
       offset += limit;
     }
 
-    res.json({ officials: allMembers, count: allMembers.length });
+    const responseData = { officials: allMembers, count: allMembers.length };
+    setCache(cacheKey, responseData);
+    res.json(responseData);
   } catch (error) {
     console.error("Error fetching officials:", error);
     res.status(500).json({ error: "Failed to fetch officials" });
   }
 });
 
+// Every committee with its members in order, chair first
+app.get("/api/committees", async (_req, res) => {
+  // Empty only until the first download finishes, right after a first deploy
+  if (!committeesJson()) await refreshCommittees();
+  const json = committeesJson();
+  if (!json) return res.status(503).json({ error: "Committees aren't available yet" });
+  res.type("application/json").send(json);
+});
+
 // Get single official
+// A member's details, from the saved copy kept fresh in the background
 app.get("/api/officials/:bioguideId", async (req, res) => {
   try {
-    const { bioguideId } = req.params;
-    const response = await axios.get(
-      `https://api.congress.gov/v3/member/${bioguideId}`,
-      {
-        headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-        params: { format: "json" },
-      },
-    );
-    res.json(response.data);
+    const bioguideId = String(req.params.bioguideId ?? "")
+      .trim()
+      .toUpperCase();
+    if (!/^[A-Z][0-9A-Z]{6}$/.test(bioguideId)) {
+      return res.status(400).json({ error: "Invalid bioguideId" });
+    }
+    res.json(await loadMemberDetails(bioguideId));
   } catch (error) {
     console.error("Error fetching official:", error);
     res.status(500).json({ error: "Failed to fetch official details" });
   }
 });
 
-// Get sponsored legislation - optimized to stop at 119th congress boundary
-app.get(
-  "/api/officials/:bioguideId/sponsored",
-  congressProxyLimiter,
-  async (req, res) => {
-    try {
-      const { bioguideId: rawBioguideId } = req.params;
-      const bioguideId = String(rawBioguideId ?? "")
-        .trim()
-        .toUpperCase();
-      if (!/^[A-Z][0-9A-Z]{6}$/.test(bioguideId)) {
-        return res.status(400).json({ error: "Invalid bioguideId" });
-      }
-      let allLegislation: any[] = [];
-      let offset = 0;
-      const limit = 250;
-      let hasMore = true;
-      let allTimeCo = 0;
-
-      // First get total count from pagination
-      const firstPage = await axios.get(
-        `https://api.congress.gov/v3/member/${bioguideId}/sponsored-legislation`,
-        {
-          headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-          params: { limit, offset, format: "json" },
-        },
-      );
-      allTimeCo = firstPage.data.pagination?.count ?? 0;
-      const firstPageItems = firstPage.data.sponsoredLegislation || [];
-
-      // Check if this page has any 119th congress items
-      const filtered119 = firstPageItems.filter((b: any) => b.congress === 119);
-      allLegislation = allLegislation.concat(filtered119);
-
-      // Stop early if we've already passed into older congresses
-      const hasOlder = firstPageItems.some(
-        (b: any) => b.congress !== undefined && b.congress < 119,
-      );
-
-      hasMore = !!firstPage.data.pagination?.next && !hasOlder;
-      offset += limit;
-
-      while (hasMore) {
-        const response = await axios.get(
-          `https://api.congress.gov/v3/member/${bioguideId}/sponsored-legislation`,
-          {
-            headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-            params: { limit, offset, format: "json" },
-          },
-        );
-        const page = response.data.sponsoredLegislation || [];
-        const page119 = page.filter((b: any) => b.congress === 119);
-        allLegislation = allLegislation.concat(page119);
-
-        const hasOlderBills = page.some(
-          (b: any) => b.congress !== undefined && b.congress < 119,
-        );
-        hasMore =
-          !!response.data.pagination?.next &&
-          page.length === limit &&
-          !hasOlderBills;
-        offset += limit;
-      }
-
-      res.json({
-        legislation: allLegislation,
-        count: allTimeCo,
-      });
-    } catch (error) {
-      console.error("Error fetching sponsored legislation:", error);
-      res.status(500).json({ error: "Failed to fetch sponsored legislation" });
+// Sponsored and cosponsored legislation, from the saved copy
+const memberListRoute = (kind: MemberKind) => async (req: any, res: any) => {
+  try {
+    const bioguideId = String(req.params.bioguideId ?? "")
+      .trim()
+      .toUpperCase();
+    if (!/^[A-Z][0-9A-Z]{6}$/.test(bioguideId)) {
+      return res.status(400).json({ error: "Invalid bioguideId" });
     }
-  },
-);
-
-// Get cosponsored legislation - same optimization
-app.get(
-  "/api/officials/:bioguideId/cosponsored",
-  congressProxyLimiter,
-  async (req, res) => {
-    try {
-      const { bioguideId: rawBioguideId } = req.params;
-      const bioguideId = String(rawBioguideId ?? "")
-        .trim()
-        .toUpperCase();
-      if (!/^[A-Z][0-9A-Z]{6}$/.test(bioguideId)) {
-        return res.status(400).json({ error: "Invalid bioguideId" });
-      }
-      let allLegislation: any[] = [];
-      let offset = 0;
-      const limit = 250;
-      let hasMore = true;
-      let allTimeCount = 0;
-
-      const firstPage = await axios.get(
-        `https://api.congress.gov/v3/member/${bioguideId}/cosponsored-legislation`,
-        {
-          headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-          params: { limit, offset, format: "json" },
-        },
-      );
-      allTimeCount = firstPage.data.pagination?.count ?? 0;
-      const firstPageItems = firstPage.data.cosponsoredLegislation || [];
-      const filtered119 = firstPageItems.filter((b: any) => b.congress === 119);
-      allLegislation = allLegislation.concat(filtered119);
-
-      const hasOlder = firstPageItems.some(
-        (b: any) => b.congress !== undefined && b.congress < 119,
-      );
-      hasMore = !!firstPage.data.pagination?.next && !hasOlder;
-      offset += limit;
-
-      while (hasMore) {
-        const response = await axios.get(
-          `https://api.congress.gov/v3/member/${bioguideId}/cosponsored-legislation`,
-          {
-            headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-            params: { limit, offset, format: "json" },
-          },
-        );
-        const page = response.data.cosponsoredLegislation || [];
-        const page119 = page.filter((b: any) => b.congress === 119);
-        allLegislation = allLegislation.concat(page119);
-
-        const hasOlderBills = page.some(
-          (b: any) => b.congress !== undefined && b.congress < 119,
-        );
-        hasMore =
-          !!response.data.pagination?.next &&
-          page.length === limit &&
-          !hasOlderBills;
-        offset += limit;
-      }
-
-      res.json({
-        legislation: allLegislation,
-        count: allTimeCount,
-      });
-    } catch (error) {
-      console.error("Error fetching cosponsored legislation:", error);
-      res
-        .status(500)
-        .json({ error: "Failed to fetch cosponsored legislation" });
-    }
-  },
-);
+    res.json(await loadMemberList(bioguideId, kind));
+  } catch (error) {
+    console.error(`Error fetching ${kind} legislation:`, error);
+    res.status(500).json({ error: `Failed to fetch ${kind} legislation` });
+  }
+};
+app.get("/api/officials/:bioguideId/sponsored", congressProxyLimiter, memberListRoute("sponsored"));
+app.get("/api/officials/:bioguideId/cosponsored", congressProxyLimiter, memberListRoute("cosponsored"));
 
 app.get(
   "/api/officials/:bioguideId/policy-areas",
@@ -1025,52 +1078,9 @@ app.get(
       if (!/^[A-Z][0-9A-Z]{6}$/.test(bioguideId)) {
         return res.status(400).json({ error: "Invalid bioguideId" });
       }
-
-      const fetchUntil119 = async (
-        path: string,
-        key: string,
-        validatedId: string,
-      ): Promise<any[]> => {
-        let all: any[] = [];
-        let offset = 0;
-        const limit = 250;
-        let hasMore = true;
-
-        while (hasMore) {
-          const response = await axios.get(
-            `https://api.congress.gov/v3/member/${validatedId}/${path}`,
-            {
-              headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-              params: { limit, offset, format: "json" },
-            },
-          );
-          const page = response.data[key] || [];
-          const page119 = page.filter((b: any) => b.congress === 119);
-          all = all.concat(page119);
-
-          const hasOlderBills = page.some(
-            (b: any) => b.congress !== undefined && b.congress < 119,
-          );
-          hasMore =
-            !!response.data.pagination?.next &&
-            page.length === limit &&
-            !hasOlderBills;
-          offset += limit;
-        }
-        return all;
-      };
-
-      const [sponsored, cosponsored] = await Promise.all([
-        fetchUntil119(
-          "sponsored-legislation",
-          "sponsoredLegislation",
-          bioguideId,
-        ),
-        fetchUntil119(
-          "cosponsored-legislation",
-          "cosponsoredLegislation",
-          bioguideId,
-        ),
+      const [{ legislation: sponsored }, { legislation: cosponsored }] = await Promise.all([
+        loadMemberList(bioguideId, "sponsored"),
+        loadMemberList(bioguideId, "cosponsored"),
       ]);
 
       const counts: { [key: string]: number } = {};
@@ -1084,11 +1094,12 @@ app.get(
         .slice(0, 5)
         .map(([name, count]) => ({ name, count }));
 
-      res.json({
+      const policyAreasResult = {
         policyAreas,
         totalSponsored: sponsored.length,
         totalCosponsored: cosponsored.length,
-      });
+      };
+      res.json(policyAreasResult);
     } catch (error) {
       console.error("Error fetching policy areas:", error);
       res.status(500).json({ error: "Failed to fetch policy areas" });
@@ -1118,6 +1129,20 @@ app.post("/api/cron/run", requireAdminToken, async (req, res) => {
   } catch (error) {
     console.error("Manual cron trigger error:", error);
     res.status(500).json({ error: "Cron job failed" });
+  }
+});
+
+app.post("/api/cron/test-token", requireAdminToken, async (req, res) => {
+  const { token } = req.body;
+  if (!token || typeof token !== "string") {
+    return res.status(400).json({ error: "token required" });
+  }
+  try {
+    await runCronJobForToken(token);
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Single-token cron test error:", error);
+    res.status(500).json({ error: String(error) });
   }
 });
 
@@ -1230,12 +1255,21 @@ app.get("/api/debug/old-bills-with-policy", requireAdminToken, (req, res) => {
 app.get("/api/officials/:bioguideId/bio", async (req, res) => {
   try {
     const { bioguideId } = req.params;
+    const cacheKey = `bio-${bioguideId}`;
+    const cached = getCached(cacheKey);
+    if (cached) return res.json(cached);
     const response = await axios.get(
       `https://bioguide.congress.gov/search/bio/${bioguideId}.json`,
       { timeout: 8000 },
     );
     const data = response.data?.data;
     if (!data) return res.status(404).json({ error: "Bio not found" });
+    setCache(cacheKey, {
+      profileText: data.profileText ?? null,
+      birthDate: data.birthDate ?? null,
+      nickName: data.nickName ?? null,
+      creativeWork: data.creativeWork ?? [],
+    });
     res.json({
       profileText: data.profileText ?? null,
       birthDate: data.birthDate ?? null,
@@ -1247,9 +1281,6 @@ app.get("/api/officials/:bioguideId/bio", async (req, res) => {
     res.status(500).json({ error: "Failed to fetch biography" });
   }
 });
-
-const fs = require("fs");
-const path = require("path");
 
 app.post("/report-error", reportLimiter, express.json(), (req, res) => {
   const { message, screen } = req.body;
@@ -1298,11 +1329,64 @@ app.get("/api/debug/my-token", requireAdminToken, (req, res) => {
   res.json(rows);
 });
 
+// The zip crosswalk comes from Census ZIP Code Tabulation Areas, which don't
+// exist for these territories. Each has a single at-large seat, so any zip in
+// its USPS range maps straight to it. (969xx also covers Palau and Micronesia,
+// which aren't U.S. territories, hence the exact ranges.)
+const TERRITORY_ZIP_RANGES: { state: string; from: number; to: number }[] = [
+  { state: "VI", from: 801, to: 851 },
+  { state: "AS", from: 96799, to: 96799 },
+  { state: "GU", from: 96910, to: 96932 },
+  { state: "MP", from: 96950, to: 96952 },
+];
+
+app.get("/api/zip-districts/:zip", (req, res) => {
+  const { zip } = req.params;
+  const results = zipDistrictMap.get(zip);
+  if (results && results.length > 0) {
+    return res.json({ districts: results });
+  }
+  if (/^\d{5}$/.test(zip)) {
+    const zipNumber = Number(zip);
+    const territory = TERRITORY_ZIP_RANGES.find(
+      (range) => zipNumber >= range.from && zipNumber <= range.to,
+    );
+    if (territory) {
+      return res.json({ districts: [{ state: territory.state, district: 0 }] });
+    }
+  }
+  res.status(404).json({ error: "Zip code not found" });
+});
+
 app.post("/api/debug/token", requireAdminToken, (req, res) => {
   console.log("DEBUG TOKEN RECEIVED:", JSON.stringify(req.body));
   res.json({ success: true });
 });
 
+// ─── Public redirect routes ───────────────────────────────────────────────────
+
+const IOS_STORE_URL =
+  "https://apps.apple.com/us/app/unum-congress-tracker/id6763620957";
+const ANDROID_STORE_URL =
+  "https://play.google.com/store/apps/details?id=com.unuminitiative.unum";
+const JOIN_FORM_URL =
+  "https://docs.google.com/forms/d/1URY5cukTP2hzervCDSJBsUsnUyflMjEnHY-3YlPV1KE/viewform";
+
+app.get("/join", (_req, res) => {
+  res.redirect(302, JOIN_FORM_URL);
+});
+
+app.get("/download", (req, res) => {
+  const ua = req.headers["user-agent"] ?? "";
+  const isAndroid = /android/i.test(ua);
+  res.redirect(302, isAndroid ? ANDROID_STORE_URL : IOS_STORE_URL);
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 app.listen(PORT, () => {
   startCronScheduler();
+  startBillStore();
+  startMemberWarmUp();
+  startCommitteeRefresh();
 });

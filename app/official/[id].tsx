@@ -8,6 +8,7 @@ import {
   BellRing,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Plus,
   Search,
@@ -29,12 +30,17 @@ import {
   ScrollView,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import PagerView from "react-native-pager-view";
 import SortDropdown from "../bill/bill_components/SortDropdown";
+import { useTabBar } from "../context/TabBarContext";
+import memberDetails from "../data/member-details.json";
 import officialsStatic from "../data/officials-static.json";
 import AddModal from "../global_components/AddModal";
+import CongressionalDistrictMap from "../global_components/CongressionalDistrictMap";
 import ErrorScreen from "../global_components/ErrorScreen";
+import InfoButton from "../global_components/InfoButton";
 import LegislationFilterModal from "../global_components/LegislationFilterModal";
 import LoadingSpinner from "../global_components/LoadingSpinner";
 import NewListNameModal from "../global_components/NewListNameModal";
@@ -42,7 +48,13 @@ import ScreenTourOverlay, {
   ScreenTourStep,
 } from "../global_components/ScreenTourOverlay";
 import SearchModal from "../global_components/SearchModal";
+import {
+  COMMITTEES_STALE_MS,
+  committeeLabel,
+  committeesService,
+} from "../services/committees";
 import { officialsService } from "../services/officials";
+import { abbrevBillType } from "../utils/billTypeAbbr";
 import { billCongressCache } from "../utils/billCongressCache";
 import { getBillIcon } from "../utils/billIcons";
 import { getDb } from "../utils/database";
@@ -51,9 +63,13 @@ import { notificationPreferences } from "../utils/notificationPreferences";
 import { officialBillsCache } from "../utils/officialBillsCache";
 import { screenTour } from "../utils/screenTour";
 import { storage } from "../utils/storage";
+import { useWrapped } from "../utils/useWrapped";
 import { syncPreferencesToBackend } from "../utils/syncPreferences";
+import { houseTitle, isNonVotingSeat } from "../utils/officialTitle";
+import { trySwipeBack } from "../utils/swipeBackGuard";
 import OptionsModal from "./official_components/OptionsModal";
 import { styles as componentStyles } from "./styles";
+import { billTitleLines } from "../utils/billTitleLines";
 
 const POLICY_AREA_COLORS: Record<string, string> = {
   "Agriculture and Food": "#7CB342",
@@ -102,6 +118,21 @@ const LEADERSHIP_ROLES: Record<string, string> = {
   G000386: "President Pro Tempore",
 };
 
+const titleBubble = {
+  // Long titles like "Chair, Senate Health, Education, Labor, and Pensions"
+  // wrap inside the bubble instead of running off a narrow screen
+  maxWidth: "100%",
+  paddingVertical: 3,
+  paddingHorizontal: 8,
+  borderRadius: 10,
+  backgroundColor: "#E8F4FF",
+} as const;
+const titleBubbleText = {
+  fontSize: 14,
+  fontWeight: "600",
+  color: "#008CFF",
+} as const;
+
 function LegislationCard({ item }: { item: any }) {
   const router = useRouter();
   const policyArea = item.policyArea?.name ?? null;
@@ -142,7 +173,7 @@ function LegislationCard({ item }: { item: any }) {
             style={{
               backgroundColor: dotColor,
               borderRadius: 6,
-              paddingHorizontal: 6,
+              paddingHorizontal: 4,
               paddingVertical: 4,
               marginBottom: 6,
               alignItems: "center",
@@ -152,8 +183,11 @@ function LegislationCard({ item }: { item: any }) {
             <Text
               style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}
               numberOfLines={1}
+              // Long numbers like HR.10035 shrink slightly instead of cutting off
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
             >
-              {item.type}.{item.number}
+              {abbrevBillType(item.type)}.{item.number}
             </Text>
           </View>
           <Image
@@ -211,7 +245,7 @@ function LegislationCard({ item }: { item: any }) {
             </View>
             <Text
               style={{ fontSize: 15, color: "#535353", fontWeight: "600" }}
-              numberOfLines={2}
+              numberOfLines={billTitleLines()}
             >
               {item.title}
             </Text>
@@ -224,6 +258,15 @@ function LegislationCard({ item }: { item: any }) {
     </Pressable>
   );
 }
+
+// A section heading with its ⓘ. The bottom margin is the one section
+// headings carry on their own.
+const HEADING_WITH_INFO = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  flexShrink: 1,
+  marginBottom: componentStyles.sectionTitle.marginBottom,
+};
 
 export default function OfficialDetail() {
   // console.log("OfficialDetail render:", Date.now());
@@ -239,7 +282,14 @@ export default function OfficialDetail() {
   };
   const [activeTab, setActiveTab] = useState(0);
   // const [isNavigatingBack, setIsNavigatingBack] = useState(false);
-
+  const { width: screenWidth } = useWindowDimensions();
+  // Whether the Bills tab's sort and search have dropped below the totals.
+  // The sort is narrow beside the totals and takes the room it needs below.
+  const {
+    wrapped: billsSortWrapped,
+    onFirstLayout: onBillsTotalLayout,
+    onSecondLayout: onBillsSortLayout,
+  } = useWrapped();
   // Back swipe on first page
   const backSwipePanResponder = useRef(
     PanResponder.create({
@@ -250,7 +300,11 @@ export default function OfficialDetail() {
         );
       },
       onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dx > 50 && Math.abs(gestureState.vx) > 0.3) {
+        if (
+          gestureState.dx > 50 &&
+          Math.abs(gestureState.vx) > 0.3 &&
+          trySwipeBack()
+        ) {
           handleBack();
         }
       },
@@ -261,11 +315,19 @@ export default function OfficialDetail() {
   const [selectedSort, setSelectedSort] = useState("Most Recent Action");
 
   const [showFilterModal, setShowFilterModal] = useState(false);
-  const [selectedChambers, setSelectedChambers] = useState<string[]>([]);
-  const [selectedPolicyAreas, setSelectedPolicyAreas] = useState<string[]>([]);
-  const [selectedLegislationTypes, setSelectedLegislationTypes] = useState<
+  const [sponsoredChambers, setSponsoredChambers] = useState<string[]>([]);
+  const [sponsoredPolicyAreas, setSponsoredPolicyAreas] = useState<string[]>(
+    [],
+  );
+  const [sponsoredLegislationTypes, setSponsoredLegislationTypes] = useState<
     string[]
   >([]);
+  const [cosponsoredChambers, setCosponsoredChambers] = useState<string[]>([]);
+  const [cosponsoredPolicyAreas, setCosponsoredPolicyAreas] = useState<
+    string[]
+  >([]);
+  const [cosponsoredLegislationTypes, setCosponsoredLegislationTypes] =
+    useState<string[]>([]);
 
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -304,6 +366,10 @@ export default function OfficialDetail() {
 
   const [imageError, setImageError] = useState(false);
   const [showPhotoModal, setShowPhotoModal] = useState(false);
+  // Which list the Bills tab shows
+  const [billKind, setBillKind] = useState<"sponsored" | "cosponsored">(
+    "sponsored",
+  );
 
   const [tourActive, setTourActive] = useState(false);
   const [tourStep, setTourStep] = useState(0);
@@ -463,27 +529,43 @@ export default function OfficialDetail() {
   }
 
   const toggleChamber = (id: string) => {
-    setSelectedChambers((prev) =>
+    const set =
+      billKind === "sponsored" ? setSponsoredChambers : setCosponsoredChambers;
+    set((prev) =>
       prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id],
     );
   };
 
   const togglePolicyArea = (id: string) => {
-    setSelectedPolicyAreas((prev) =>
+    const set =
+      billKind === "sponsored"
+        ? setSponsoredPolicyAreas
+        : setCosponsoredPolicyAreas;
+    set((prev) =>
       prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id],
     );
   };
 
   const toggleLegislationType = (id: string) => {
-    setSelectedLegislationTypes((prev) =>
+    const set =
+      billKind === "sponsored"
+        ? setSponsoredLegislationTypes
+        : setCosponsoredLegislationTypes;
+    set((prev) =>
       prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id],
     );
   };
 
   const handleCancel = () => {
-    setSelectedChambers([]);
-    setSelectedPolicyAreas([]);
-    setSelectedLegislationTypes([]);
+    if (billKind === "sponsored") {
+      setSponsoredChambers([]);
+      setSponsoredPolicyAreas([]);
+      setSponsoredLegislationTypes([]);
+    } else {
+      setCosponsoredChambers([]);
+      setCosponsoredPolicyAreas([]);
+      setCosponsoredLegislationTypes([]);
+    }
     setShowFilterModal(false);
   };
 
@@ -497,74 +579,80 @@ export default function OfficialDetail() {
     setTimeout(() => setShowActionToast(false), 1500);
   };
 
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["official", id],
-    queryFn: () => officialsService.getById(id as string),
-    enabled: !!id,
-  });
-
-  const cachedSponsored = officialBillsCache.get(`sponsored_v2_${id}`);
-  const cachedCosponsored = officialBillsCache.get(`cosponsored_v2_${id}`);
-  const cachedPolicyAreas = officialBillsCache.get(
-    `policy_areas_v4_${id}`,
-    30 * 24 * 60 * 60 * 1000,
+  // Copies saved on the phone, read once per member rather than every render
+  const saved = useMemo(
+    () => ({
+      // The last download, or else the copy bundled with the app
+      details:
+        officialBillsCache.get(`details_v1_${id}`) ??
+        ((memberDetails as any)[id as string]
+          ? { member: (memberDetails as any)[id as string] }
+          : undefined),
+      bio: officialBillsCache.get(`bio_v1_${id}`) ?? undefined,
+      sponsored: officialBillsCache.get(`sponsored_v3_${id}`),
+      cosponsored: officialBillsCache.get(`cosponsored_v3_${id}`),
+    }),
+    [id],
   );
+  const cachedSponsored = saved.sponsored;
+  const cachedCosponsored = saved.cosponsored;
+
+  const { data, isLoading, refetch } = useQuery({
+    queryKey: ["official", id],
+    queryFn: async () => {
+      const result = await officialsService.getById(id as string);
+      officialBillsCache.save(`details_v1_${id}`, result);
+      return result;
+    },
+    enabled: !!id,
+    // The saved copy shows at once, then is checked for changes
+    initialData: saved.details,
+    initialDataUpdatedAt: 0,
+    staleTime: 5 * 60 * 1000,
+  });
 
   const { data: sponsoredData, isLoading: sponsoredLoading } = useQuery({
     queryKey: ["officialSponsored", id],
     queryFn: async () => {
-      const cached = officialBillsCache.get(`sponsored_v2_${id}`);
-      if (cached) return cached;
       const result = await officialsService.getSponsored(id as string);
-      officialBillsCache.save(`sponsored_v2_${id}`, result);
+      officialBillsCache.save(`sponsored_v3_${id}`, result);
       return result;
     },
     enabled: !!id,
     retry: 1,
     initialData: cachedSponsored ?? undefined,
+    // The saved copy shows at once, then is checked for newer bills
+    initialDataUpdatedAt: 0,
+    staleTime: 5 * 60 * 1000, // add this
   });
 
   const { data: cosponsoredData, isLoading: cosponsoredLoading } = useQuery({
     queryKey: ["officialCosponsored", id],
     queryFn: async () => {
-      const cached = officialBillsCache.get(`cosponsored_v2_${id}`);
-      if (cached) return cached;
       const result = await officialsService.getCosponsored(id as string);
-      officialBillsCache.save(`cosponsored_v2_${id}`, result);
+      officialBillsCache.save(`cosponsored_v3_${id}`, result);
       return result;
     },
     enabled: !!id,
     retry: 1,
     initialData: cachedCosponsored ?? undefined,
+    initialDataUpdatedAt: 0,
+    staleTime: 5 * 60 * 1000, // add this
   });
 
-  const { data: policyAreasData, isLoading: policyAreasLoading } = useQuery({
-    queryKey: ["officialPolicyAreas", id],
+  // Bios hardly ever change, so a saved one is used as is until the phone's
+  // cache expires it (7 days)
+  const { data: bioData, isLoading: bioLoading } = useQuery({
+    queryKey: ["officialBio", id],
     queryFn: async () => {
-      const cached = officialBillsCache.get(
-        `policy_areas_v4_${id}`,
-        30 * 24 * 60 * 60 * 1000,
-      );
-      if (cached) return cached;
-      const result = await officialsService.getPolicyAreas(id as string);
-      officialBillsCache.save(
-        `policy_areas_v4_${id}`,
-        result,
-        30 * 24 * 60 * 60 * 1000,
-      );
+      const result = await officialsService.getBio(id as string);
+      officialBillsCache.save(`bio_v1_${id}`, result);
       return result;
     },
     enabled: !!id,
     retry: 1,
-    initialData: cachedPolicyAreas ?? undefined,
-  });
-
-  // Add after the policyAreasData query
-  const { data: bioData, isLoading: bioLoading } = useQuery({
-    queryKey: ["officialBio", id],
-    queryFn: () => officialsService.getBio(id as string),
-    enabled: !!id,
-    retry: 1,
+    initialData: saved.bio,
+    staleTime: Infinity,
   });
 
   const official = data?.member;
@@ -574,6 +662,93 @@ export default function OfficialDetail() {
     caucuses: [],
     education: [],
   };
+
+  // For the Roles tab's committee links
+  const { openCommittee } = useTabBar();
+
+  const { data: committeesData } = useQuery({
+    queryKey: ["committees"],
+    queryFn: committeesService.getAll,
+    // Kept in memory between profiles instead of reread from the phone each
+    // time; the service refreshes its own copy in the background
+    staleTime: COMMITTEES_STALE_MS,
+  });
+
+  // Chamber leadership, like Speaker or Whip, stays in the header. Committee
+  // and caucus roles can run to 20+, so they live in the Roles tab.
+  const chamberTitle = LEADERSHIP_ROLES[id as string] as string | undefined;
+
+  // Every committee, subcommittee, and caucus post for the Roles tab. Each
+  // list puts the senior titles first, then plain seats.
+  const roles = useMemo(() => {
+    // Committees and subcommittees carry their ids, so they can open their
+    // full list on the Officials tab
+    type Role = {
+      title: string | null;
+      name: string;
+      rank: number;
+      // Which party's side of the committee the seat is on
+      side?: "majority" | "minority";
+      committeeId?: string;
+      subcommitteeId?: string;
+    };
+    const RANK = [
+      "Chair",
+      "Co-Chair",
+      "Ranking Member",
+      "Vice Chair",
+      "Ex Officio",
+    ];
+    const rankOf = (title: string | null) =>
+      title && RANK.includes(title) ? RANK.indexOf(title) : RANK.length;
+    const committees: Role[] = [];
+    const subcommittees: Role[] = [];
+    for (const committee of committeesData?.committees ?? []) {
+      const label = committeeLabel(committee);
+      const seat = committee.members.find((m) => m.bioguideId === id);
+      if (seat) {
+        committees.push({
+          title: seat.title,
+          name: label,
+          rank: rankOf(seat.title),
+          side: seat.side,
+          committeeId: committee.id,
+        });
+      }
+      for (const sub of committee.subcommittees ?? []) {
+        const subSeat = sub.members.find((m) => m.bioguideId === id);
+        if (subSeat) {
+          subcommittees.push({
+            title: subSeat.title,
+            name: `${label} Subcommittee on ${sub.name}`,
+            rank: rankOf(subSeat.title),
+            committeeId: committee.id,
+            subcommitteeId: sub.id,
+          });
+        }
+      }
+    }
+    const byRank = (a: Role, b: Role) => a.rank - b.rank;
+    return {
+      // Until the live list first loads, the copy bundled with the app
+      committees: committeesData
+        ? committees.sort(byRank)
+        : (staticData.committees ?? []).map((name: string): Role => ({
+            title: null,
+            name,
+            rank: 0,
+          })),
+      subcommittees: subcommittees.sort(byRank),
+      // Already chairs first
+      caucuses: (staticData.caucusLeadership ?? []).map(
+        (c: { title: string; name: string }): Role => ({
+          title: c.title,
+          name: c.name,
+          rank: 0,
+        }),
+      ),
+    };
+  }, [committeesData, id, staticData]);
 
   const sponsoredBills = useMemo(
     () =>
@@ -596,10 +771,15 @@ export default function OfficialDetail() {
   );
 
   const { filteredSponsored, filteredCosponsored } = useMemo(() => {
-    const filterAndSort = (bills: any[]) => {
+    const filterAndSort = (
+      bills: any[],
+      chambers: string[],
+      policyAreas: string[],
+      legTypes: string[],
+    ) => {
       let filtered = bills;
 
-      if (selectedChambers.length > 0) {
+      if (chambers.length > 0) {
         const houseTypes = ["HR", "HRES", "HJRES", "HCONRES", "HAMDT"];
         const senateTypes = [
           "S",
@@ -611,21 +791,15 @@ export default function OfficialDetail() {
           "TREATY",
         ];
         filtered = filtered.filter((bill: any) => {
-          if (
-            selectedChambers.includes("house") &&
-            houseTypes.includes(bill.type)
-          )
+          if (chambers.includes("house") && houseTypes.includes(bill.type))
             return true;
-          if (
-            selectedChambers.includes("senate") &&
-            senateTypes.includes(bill.type)
-          )
+          if (chambers.includes("senate") && senateTypes.includes(bill.type))
             return true;
           return false;
         });
       }
 
-      if (selectedLegislationTypes.length > 0) {
+      if (legTypes.length > 0) {
         const typeMap: { [key: string]: string[] } = {
           bill: ["HR", "S"],
           joint_resolution: ["HJRES", "SJRES"],
@@ -635,10 +809,16 @@ export default function OfficialDetail() {
           nomination: ["PN"],
           treaty: ["TREATY"],
         };
-        const apiTypes = selectedLegislationTypes.flatMap(
-          (id) => typeMap[id] || [],
-        );
+        const apiTypes = legTypes.flatMap((id) => typeMap[id] || []);
         filtered = filtered.filter((bill: any) => apiTypes.includes(bill.type));
+      }
+
+      if (policyAreas.length > 0) {
+        filtered = filtered.filter((bill: any) => {
+          const area = bill.policyArea?.name ?? null;
+          if (policyAreas.includes("none") && !area) return true;
+          return area !== null && policyAreas.includes(area);
+        });
       }
 
       const sorted = [...filtered];
@@ -672,19 +852,33 @@ export default function OfficialDetail() {
     };
 
     return {
-      filteredSponsored: filterAndSort(sponsoredBills),
-      filteredCosponsored: filterAndSort(cosponsoredBills),
+      filteredSponsored: filterAndSort(
+        sponsoredBills,
+        sponsoredChambers,
+        sponsoredPolicyAreas,
+        sponsoredLegislationTypes,
+      ),
+      filteredCosponsored: filterAndSort(
+        cosponsoredBills,
+        cosponsoredChambers,
+        cosponsoredPolicyAreas,
+        cosponsoredLegislationTypes,
+      ),
     };
   }, [
     sponsoredBills,
     cosponsoredBills,
-    selectedLegislationTypes,
-    selectedChambers,
+    sponsoredChambers,
+    sponsoredPolicyAreas,
+    sponsoredLegislationTypes,
+    cosponsoredChambers,
+    cosponsoredPolicyAreas,
+    cosponsoredLegislationTypes,
     selectedSort,
   ]);
 
   const { signedIntoLaw, signedSponsored, signedCosponsored } = useMemo(() => {
-    if (sponsoredLoading || cosponsoredLoading) {
+    if (sponsoredLoading) {
       return { signedIntoLaw: [], signedSponsored: [], signedCosponsored: [] };
     }
 
@@ -724,7 +918,11 @@ export default function OfficialDetail() {
     const all = allBills
       .filter((bill) => {
         const billId = `${bill.type.toLowerCase()}${bill.number}`;
-        const action = actionMap.get(billId) ?? "";
+        // The bill's own latest action, since the local bills table may not
+        // have this bill or its newest action yet
+        const action = `${actionMap.get(billId) ?? ""} ${
+          bill.latestAction?.text?.toLowerCase() ?? ""
+        }`;
         return (
           action.includes("became public law") ||
           action.includes("signed by president") ||
@@ -766,8 +964,21 @@ export default function OfficialDetail() {
           : (item.policyArea?.name ?? null),
     }));
 
-  const topPolicyAreas: { name: string; count: number }[] =
-    policyAreasData?.policyAreas ?? [];
+  const topPolicyAreas: { name: string; count: number }[] = useMemo(() => {
+    if (sponsoredLoading) return [];
+    const counts: Record<string, number> = {};
+    for (const bill of [...sponsoredBills, ...cosponsoredBills]) {
+      const area =
+        typeof bill.policyArea === "string"
+          ? bill.policyArea
+          : (bill.policyArea?.name ?? null);
+      if (area) counts[area] = (counts[area] || 0) + 1;
+    }
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name, count]) => ({ name, count }));
+  }, [sponsoredBills, cosponsoredBills, sponsoredLoading, cosponsoredLoading]);
 
   const safeFormatDate = (dateStr?: string | null): string => {
     if (!dateStr) return "";
@@ -780,6 +991,25 @@ export default function OfficialDetail() {
     });
   };
 
+  // The district a House member serves, for the map preview (senators get
+  // none). The latest term has the two-letter state code and the district,
+  // which is missing or 0 for at-large seats.
+  const servedArea = useMemo(() => {
+    const terms = official?.terms;
+    const lastTerm = terms?.[terms.length - 1];
+    if (!lastTerm?.stateCode || lastTerm.chamber === "Senate") return null;
+    return {
+      stateAbbr: lastTerm.stateCode as string,
+      district: Number(lastTerm.district ?? 0),
+    };
+  }, [official]);
+
+  // Memoized so the map isn't handed a new array (and reloaded) every render
+  const servedFocusDistricts = useMemo(
+    () => (servedArea ? [servedArea] : null),
+    [servedArea],
+  );
+
   if (isLoading) {
     return (
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
@@ -791,9 +1021,14 @@ export default function OfficialDetail() {
     );
   }
 
-  if (error || !official) {
+  // A failed check for newer details keeps the saved copy on screen
+  if (!official) {
     return (
-      <ErrorScreen onRetry={refetch} message="Could not load this official" />
+      <ErrorScreen
+        onRetry={refetch}
+        onBack={handleBack}
+        message="Could not load this official"
+      />
     );
   }
 
@@ -804,6 +1039,116 @@ export default function OfficialDetail() {
   //     </View>
   //   );
   // }
+
+  // The header names a full committee they chair or, failing that, one where
+  // they lead the minority party, and counts the rest of their leadership
+  // posts. Some committees call the minority's leader the Vice Chair instead
+  // of the Ranking Member. Ex officio seats aren't leadership.
+  type HeaderRole = { title: string | null; side?: string; name: string };
+  const headerChair =
+    roles.committees.find(
+      (r: HeaderRole) => r.title === "Chair" || r.title === "Co-Chair",
+    ) ??
+    roles.committees.find(
+      (r: HeaderRole) =>
+        r.title === "Ranking Member" ||
+        (r.title === "Vice Chair" && r.side === "minority"),
+    );
+  const otherLeadershipCount =
+    [...roles.committees, ...roles.subcommittees, ...roles.caucuses].filter(
+      (r) => r.title && r.title !== "Ex Officio",
+    ).length - (headerChair ? 1 : 0);
+  const hasHeaderRoles =
+    !!chamberTitle || !!headerChair || otherLeadershipCount > 0;
+
+  // The Bills tab's current list
+  const sponsoredShown = billKind === "sponsored";
+  const shownBills = sponsoredShown ? filteredSponsored : filteredCosponsored;
+  const billsLoading = sponsoredShown ? sponsoredLoading : cosponsoredLoading;
+  const allTimeCount =
+    (sponsoredShown ? sponsoredData?.count : cosponsoredData?.count) ?? 0;
+
+  // Opens a committee's full list on the Officials tab, closing this
+  // profile and anything stacked under it
+  const showCommittee = (committeeId: string, subcommitteeId?: string) => {
+    openCommittee(committeeId, subcommitteeId ?? null);
+    if (router.canDismiss()) router.dismissAll();
+    else router.replace("/(tabs)/home");
+  };
+
+  // A Roles tab section, with any title as a small label above the name.
+  // Committees and subcommittees open their member list when tapped.
+  const roleSection = (
+    heading: string,
+    infoSlug: string,
+    list: {
+      title: string | null;
+      name: string;
+      committeeId?: string;
+      subcommitteeId?: string;
+    }[],
+  ) =>
+    list.length > 0 && (
+      <View style={componentStyles.section}>
+        <View style={componentStyles.termRow}>
+          {/* The heading and its ⓘ center on each other; the pair keeps the
+              heading's usual pull toward the list below */}
+          <View style={HEADING_WITH_INFO}>
+            <Text style={[componentStyles.sectionTitle, { marginBottom: 0 }]}>
+              {heading}
+            </Text>
+            <InfoButton
+              slug={infoSlug}
+              label={`What does ${heading.toLowerCase()} mean?`}
+            />
+          </View>
+        </View>
+        <View style={{ paddingBottom: 8 }}>
+          {list.map(({ title, name, committeeId, subcommitteeId }) => {
+            const text = (
+              <View style={{ flex: 1 }}>
+                {title && (
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "700",
+                      letterSpacing: 0.5,
+                      color: "#008CFF",
+                      marginBottom: 2,
+                    }}
+                  >
+                    {title.toUpperCase()}
+                  </Text>
+                )}
+                <Text style={componentStyles.term}>{name}</Text>
+              </View>
+            );
+            return committeeId ? (
+              <Pressable
+                key={`${title} ${name}`}
+                onPress={() => showCommittee(committeeId, subcommitteeId)}
+                accessibilityRole="button"
+                accessibilityHint="Shows everyone on this committee"
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingVertical: 10,
+                  opacity: pressed ? 0.5 : 1,
+                })}
+              >
+                {text}
+                <ChevronRight size={18} color="#B0B0B5" />
+              </Pressable>
+            ) : (
+              <View key={`${title} ${name}`} style={{ paddingVertical: 10 }}>
+                {text}
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    );
 
   const officialTourSteps: ScreenTourStep[] = [
     {
@@ -826,9 +1171,9 @@ export default function OfficialDetail() {
       targetLayout: tourLayouts[2],
     },
     {
-      title: "Bio, Sponsor, & Cosponsor Tabs",
+      title: "Roles, Bio, & Bills Tabs",
       description:
-        "The Sponsor and Cosponsor tabs list every bill this official has introduced or co-signed in the current Congress. Tap either tab to explore.",
+        "Roles shows this official's committees and caucus posts, and Bio their background. Bills lists every bill they've sponsored or cosponsored in the current Congress.",
       horizontalInset: 16,
       targetLayout: tourLayouts[3],
     },
@@ -836,6 +1181,18 @@ export default function OfficialDetail() {
 
   return (
     <View style={componentStyles.screen}>
+      {/* Edge swipe strip — must be outside PagerView so it isn't intercepted by horizontal page swipes */}
+      <View
+        {...backSwipePanResponder.panHandlers}
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: 20,
+          zIndex: 10,
+        }}
+      />
       {/* Header Bar */}
       <View style={componentStyles.headerBar}>
         <Pressable
@@ -872,17 +1229,97 @@ export default function OfficialDetail() {
 
       {/* Official Header - fixed above tabs */}
       <View ref={headerRef} collapsable={false} style={componentStyles.header}>
-        <Text style={componentStyles.roleTop}>
+        <Text
+          style={[
+            componentStyles.roleTop,
+            (isNonVotingSeat(official.state) || hasHeaderRoles) && {
+              marginBottom: 8,
+            },
+          ]}
+        >
           {official.partyHistory?.[0]?.partyName?.charAt(0) || ""} ·{" "}
-          {official.terms?.[official.terms.length - 1]?.chamber ===
-          "House of Representatives"
-            ? `Representative, ${official.state}${official.terms?.[official.terms.length - 1]?.district ? ` - District ${official.terms[official.terms.length - 1].district}` : ""}`
-            : `Senator, ${official.state}`}
+          {(() => {
+            const lastTerm = official.terms?.[official.terms.length - 1];
+            const isHouse =
+              lastTerm?.chamber === "House of Representatives" ||
+              lastTerm?.chamber === "House" ||
+              isNonVotingSeat(official.state) ||
+              lastTerm?.district != null;
+            if (isHouse) {
+              const district = lastTerm?.district
+                ? ` - District ${lastTerm.district}`
+                : "";
+              const title = houseTitle(official.state);
+              const full = `${title.full}, ${official.state}${district}`;
+              const abbr = `${title.abbr}, ${official.state}${district}`;
+              return screenWidth < 390 ? abbr : full;
+            }
+            return screenWidth < 390
+              ? `Sen, ${official.state}`
+              : `Senator, ${official.state}`;
+          })()}
         </Text>
-        {LEADERSHIP_ROLES[official.bioguideId] && (
-          <Text style={componentStyles.roleTop}>
-            {LEADERSHIP_ROLES[official.bioguideId]}
+        {isNonVotingSeat(official.state) && (
+          <Text
+            style={[
+              componentStyles.roleTop,
+              hasHeaderRoles && { marginBottom: 8 },
+            ]}
+          >
+            Non-voting member
           </Text>
+        )}
+        {hasHeaderRoles && (
+          // The bubbles start at the line's edge, so their padding puts each
+          // title's first letter under the party letter above
+          <View style={{ alignItems: "flex-start", gap: 6, marginBottom: 24 }}>
+            {chamberTitle && (
+              <View style={titleBubble}>
+                <Text style={titleBubbleText}>{chamberTitle}</Text>
+              </View>
+            )}
+            {(headerChair || otherLeadershipCount > 0) && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                {headerChair && (
+                  <View style={titleBubble}>
+                    <Text style={titleBubbleText}>
+                      {headerChair.title}, {headerChair.name}
+                    </Text>
+                  </View>
+                )}
+                {otherLeadershipCount > 0 && (
+                  // Opens the Roles tab, where they're all listed
+                  <Pressable
+                    onPress={() => {
+                      setActiveTab(1);
+                      pagerRef.current?.setPage(1);
+                    }}
+                    hitSlop={6}
+                    style={({ pressed }) => [
+                      titleBubble,
+                      {
+                        backgroundColor: "#efefef",
+                        transform: [{ scale: pressed ? 0.96 : 1 }],
+                      },
+                    ]}
+                  >
+                    <Text style={[titleBubbleText, { color: "#535353" }]}>
+                      {headerChair ? "+ " : ""}
+                      {otherLeadershipCount} leadership role
+                      {otherLeadershipCount === 1 ? "" : "s"}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+          </View>
         )}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
           {/* Avatar */}
@@ -931,9 +1368,7 @@ export default function OfficialDetail() {
           </Pressable>
 
           {/* Name + Buttons */}
-          <View
-            style={{ flex: 1, height: 64, justifyContent: "space-between" }}
-          >
+          <View style={{ flex: 1, justifyContent: "space-between", gap: 6 }}>
             <Text style={componentStyles.name}>{official.directOrderName}</Text>
             {official.officialWebsiteUrl && (
               <View style={{ flexDirection: "row", gap: 16 }}>
@@ -985,7 +1420,7 @@ export default function OfficialDetail() {
         style={componentStyles.tabsNegative}
       >
         <View style={componentStyles.tabs}>
-          {["Profile", "Bio", "Sponsor", "Cosponsor"].map((label, index) => (
+          {["Record", "Roles", "Bio", "Bills"].map((label, index) => (
             <Pressable
               key={label}
               onPress={() => {
@@ -1018,18 +1453,6 @@ export default function OfficialDetail() {
       >
         {/* Page 0: Profile */}
         <View key="0" style={{ flex: 1 }}>
-          {/* Edge swipe strip for back navigation */}
-          <View
-            {...backSwipePanResponder.panHandlers}
-            style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: 20,
-              zIndex: 10,
-            }}
-          />
           <ScrollView keyboardShouldPersistTaps="handled">
             {/* Bills Signed Into Law */}
             <View
@@ -1038,14 +1461,19 @@ export default function OfficialDetail() {
               style={{
                 paddingHorizontal: 32,
                 marginBottom: 8,
-                marginTop: 8,
+                marginTop: 16,
+                // The years drop to a second line when they don't fit
+                flexDirection: "row",
+                flexWrap: "wrap",
+                columnGap: 4,
               }}
             >
               <Text style={{ fontSize: 16, fontWeight: "700" }}>
-                Bills Signed Into Law (2025 - )
+                Bills Signed Into Law
               </Text>
+              <Text style={{ fontSize: 16, fontWeight: "700" }}>(2025 - )</Text>
             </View>
-            {!sponsoredLoading && !cosponsoredLoading ? (
+            {!sponsoredLoading ? (
               <>
                 {signedSponsored.length > 0 ? (
                   <View style={{ paddingHorizontal: 16, marginBottom: 12 }}>
@@ -1091,16 +1519,96 @@ export default function OfficialDetail() {
               </View>
             )}
 
+            {/* District map preview (House members only) */}
+            {servedArea && (
+              <>
+                <View
+                  style={{
+                    paddingHorizontal: 32,
+                    marginTop: 8,
+                    marginBottom: 8,
+                    flexDirection: "row",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text style={{ fontSize: 16, fontWeight: "700" }}>
+                    District
+                  </Text>
+                  <InfoButton
+                    slug="congressional-district"
+                    label="What is a congressional district?"
+                  />
+                </View>
+                {/* Outer view carries the card shadow; the inner one clips the
+                    map to the rounded corners. On iOS, clipping and shadow
+                    can't share a view — overflow: hidden cuts the shadow off. */}
+                <View
+                  style={{
+                    marginHorizontal: 16,
+                    marginBottom: 24,
+                    borderRadius: 24,
+                    backgroundColor: "#fafafa",
+                    shadowColor: "#000000",
+                    shadowOpacity: 0.15,
+                    shadowOffset: { width: 0, height: 2 },
+                    shadowRadius: 4,
+                    elevation: 2,
+                  }}
+                >
+                  <View style={{ borderRadius: 24, overflow: "hidden" }}>
+                    <CongressionalDistrictMap
+                      stateAbbr={servedArea.stateAbbr}
+                      focusDistricts={servedFocusDistricts}
+                      interactive={false}
+                      width={screenWidth - 32}
+                      height={220}
+                      visible={activeTab === 0}
+                    />
+                    {/* Covers the map so a tap opens the full map, while
+                        swipes still reach this page and the tab pager instead
+                        of being swallowed by the map's web view */}
+                    <Pressable
+                      onPress={() =>
+                        router.push({
+                          pathname: "/congressional-map",
+                          params: {
+                            state: official.state,
+                            district: String(servedArea.district),
+                          },
+                        } as any)
+                      }
+                      accessibilityLabel="Open the congressional map"
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                      }}
+                    />
+                  </View>
+                </View>
+              </>
+            )}
+
             {/* Top Policy Areas */}
             <View
               ref={policyAreasRef}
               collapsable={false}
-              style={componentStyles.section}
+              style={[componentStyles.section, { marginBottom: 96 }]}
             >
               <View style={componentStyles.termRow}>
-                <Text style={componentStyles.sectionTitle}>
-                  Top Policy Areas (2025 - )
-                </Text>
+                <View style={HEADING_WITH_INFO}>
+                  <Text
+                    style={[componentStyles.sectionTitle, { marginBottom: 0 }]}
+                  >
+                    Top Policy Areas (2025 - )
+                  </Text>
+                  <InfoButton
+                    slug="policy-area"
+                    label="How are top policy areas worked out?"
+                  />
+                </View>
               </View>
               {topPolicyAreas.length > 0 ? (
                 topPolicyAreas.map((area, index) => {
@@ -1137,7 +1645,7 @@ export default function OfficialDetail() {
                     </View>
                   );
                 })
-              ) : policyAreasLoading ? (
+              ) : sponsoredLoading ? (
                 <View
                   style={{
                     paddingTop: 12,
@@ -1157,85 +1665,86 @@ export default function OfficialDetail() {
                 </Text>
               )}
             </View>
-
-            {/* Committees */}
-            {staticData.committees.length > 0 && (
-              <View style={componentStyles.section}>
-                <View style={componentStyles.termRow}>
-                  <Text style={componentStyles.sectionTitle}>Committees</Text>
-                </View>
-                {staticData.committees.map(
-                  (committee: string, index: number) => (
-                    <View key={index} style={componentStyles.termRow}>
-                      <Text style={componentStyles.term}>{committee}</Text>
-                    </View>
-                  ),
-                )}
-              </View>
-            )}
-
-            {/* Congressional History */}
-            <View style={[componentStyles.section, { marginBottom: 96 }]}>
-              <View style={componentStyles.termRow}>
-                <Text style={componentStyles.sectionTitle}>
-                  Congressional History
-                </Text>
-              </View>
-              {official.terms && official.terms.length > 0 ? (
-                [...official.terms]
-                  .sort((a: any, b: any) => b.startYear - a.startYear)
-                  .map((term: any, index: number) => (
-                    <View key={index} style={componentStyles.termRow}>
-                      <Text
-                        style={[componentStyles.term, { flex: 1 }]}
-                        numberOfLines={1}
-                      >
-                        {term.chamber === "Senate" ? "Senator" : "Rep"},{" "}
-                        {official.state}
-                        {term.district ? `, District ${term.district}` : ""}
-                      </Text>
-                      <Text
-                        style={[
-                          componentStyles.term,
-                          { flex: 0, textAlign: "right" },
-                        ]}
-                      >
-                        {term.startYear}
-                        {term.endYear ? ` – ${term.endYear}` : " – Present"}
-                      </Text>
-                    </View>
-                  ))
-              ) : (
-                <View style={componentStyles.termRow}>
-                  <Text style={componentStyles.term}>
-                    {official.terms?.[0]?.chamber === "House of Representatives"
-                      ? `Representative, ${official.state}`
-                      : `Senator, ${official.state}`}
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            {/* Caucuses */}
-            {staticData.caucuses.length > 0 && (
-              <View style={componentStyles.section}>
-                <View style={componentStyles.termRow}>
-                  <Text style={componentStyles.sectionTitle}>Caucuses</Text>
-                </View>
-                {staticData.caucuses.map((caucus: string, index: number) => (
-                  <View key={index} style={componentStyles.termRow}>
-                    <Text style={componentStyles.term}>{caucus}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
           </ScrollView>
         </View>
 
-        {/* Page 1: Bio */}
+        {/* Page 1: Roles */}
         <View key="1" style={{ flex: 1 }}>
           <ScrollView keyboardShouldPersistTaps="handled">
-            <View style={{ marginBottom: 96, paddingTop: 4 }}>
+            <View style={{ marginBottom: 96, paddingTop: 12 }}>
+              {roleSection("Committees", "committee", roles.committees)}
+              {roleSection(
+                "Subcommittees",
+                "subcommittee",
+                roles.subcommittees,
+              )}
+              {roleSection(
+                "Caucus Leadership",
+                "congressional-caucus",
+                roles.caucuses,
+              )}
+              {roles.committees.length === 0 &&
+                roles.subcommittees.length === 0 &&
+                roles.caucuses.length === 0 && (
+                  <View style={{ padding: 32, alignItems: "center" }}>
+                    <Text style={{ color: "#7B7C81", fontSize: 14 }}>
+                      No committee or caucus roles yet.
+                    </Text>
+                  </View>
+                )}
+            </View>
+          </ScrollView>
+        </View>
+
+        {/* Page 2: Bio */}
+        <View key="2" style={{ flex: 1 }}>
+          <ScrollView keyboardShouldPersistTaps="handled">
+            <View style={{ marginBottom: 96, paddingTop: 12 }}>
+              {/* Congressional History */}
+              <View style={componentStyles.section}>
+                <View style={componentStyles.termRow}>
+                  <Text style={componentStyles.sectionTitle}>
+                    Congressional History
+                  </Text>
+                </View>
+                {official.terms && official.terms.length > 0 ? (
+                  [...official.terms]
+                    .sort((a: any, b: any) => b.startYear - a.startYear)
+                    .map((term: any, index: number) => (
+                      <View key={index} style={componentStyles.termRow}>
+                        <Text
+                          style={[componentStyles.term, { flex: 1 }]}
+                          numberOfLines={1}
+                        >
+                          {term.chamber === "Senate"
+                            ? "Senator"
+                            : houseTitle(official.state).abbr}
+                          , {official.state}
+                          {term.district ? `, District ${term.district}` : ""}
+                        </Text>
+                        <Text
+                          style={[
+                            componentStyles.term,
+                            { flex: 0, textAlign: "right" },
+                          ]}
+                        >
+                          {term.startYear}
+                          {term.endYear ? ` – ${term.endYear}` : " – Present"}
+                        </Text>
+                      </View>
+                    ))
+                ) : (
+                  <View style={componentStyles.termRow}>
+                    <Text style={componentStyles.term}>
+                      {official.terms?.[0]?.chamber ===
+                      "House of Representatives"
+                        ? `${houseTitle(official.state).full}, ${official.state}`
+                        : `Senator, ${official.state}`}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
               {/* Education */}
               {staticData.education.length > 0 && (
                 <View style={componentStyles.section}>
@@ -1364,109 +1873,44 @@ export default function OfficialDetail() {
             </View>
           </ScrollView>
         </View>
-
-        {/* Page 1: Sponsored */}
-        <View key="2" style={{ flex: 1, marginHorizontal: 16 }}>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            <View style={{ marginBottom: 96 }}>
-              {sponsoredLoading ? (
-                <View
-                  style={{
-                    justifyContent: "center",
-                    alignItems: "center",
-                    paddingVertical: 60,
-                  }}
-                >
-                  <LoadingSpinner />
-                  <Text
-                    style={{ color: "#7B7C81", marginTop: 16, fontSize: 13 }}
-                  >
-                    Loading legislation...
-                  </Text>
-                </View>
-              ) : (
-                <>
-                  <View style={componentStyles.legislationHeader}>
-                    <View style={componentStyles.legislationHeaderLeft}>
-                      <Pressable
-                        style={({ pressed }) => [
-                          componentStyles.button,
-                          { transform: [{ scale: pressed ? 0.96 : 1 }] },
-                        ]}
-                        onPress={() => setShowFilterModal(true)}
-                      >
-                        <Text style={componentStyles.legislationHeaderTotal}>
-                          {`${filteredSponsored.length.toLocaleString()} in 119th · ${(sponsoredData?.count ?? 0).toLocaleString()} all-time`}
-                        </Text>
-                        {showFilterModal ? (
-                          <ChevronUp size={16} color="#7B7C81" />
-                        ) : (
-                          <ChevronDown size={16} color="#7B7C81" />
-                        )}
-                      </Pressable>
-                      <Pressable
-                        style={({ pressed }) => [
-                          componentStyles.button,
-                          { transform: [{ scale: pressed ? 0.96 : 1 }] },
-                        ]}
-                        onPress={() => setShowSortDropdown(!showSortDropdown)}
-                      >
-                        <Text style={componentStyles.sortText}>
-                          {selectedSort}
-                        </Text>
-                        {showSortDropdown ? (
-                          <ChevronUp size={16} color="#7B7C81" />
-                        ) : (
-                          <ChevronDown size={16} color="#7B7C81" />
-                        )}
-                      </Pressable>
-                    </View>
-                    <Pressable
-                      style={({ pressed }) => [
-                        componentStyles.button,
-                        { transform: [{ scale: pressed ? 0.75 : 1 }] },
-                      ]}
-                      onPress={() => setShowSearchModal(true)}
-                    >
-                      <Search size={24} color="#535353" />
-                    </Pressable>
-                  </View>
-
-                  {filteredSponsored.length === 0 ? (
-                    <View style={{ paddingVertical: 60, alignItems: "center" }}>
-                      <Text style={{ color: "#7B7C81", fontSize: 13 }}>
-                        No legislation found
-                      </Text>
-                    </View>
-                  ) : (
-                    filteredSponsored.map((item: any, index: number) => (
-                      <LegislationCard
-                        key={`${item.type}-${item.number}-${item.congress}-${index}`}
-                        item={item}
-                      />
-                    ))
-                  )}
-                </>
-              )}
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: "#535353",
-                  textAlign: "center",
-                  paddingVertical: 16,
-                }}
-              >
-                Bills are currently limited to the 119th Congress (2025–2027).
-              </Text>
-            </View>
-          </ScrollView>
-        </View>
-
-        {/* Page 2: Cosponsored */}
+        {/* Page 3: Bills, sponsored or cosponsored */}
         <View key="3" style={{ flex: 1, marginHorizontal: 16 }}>
           <ScrollView keyboardShouldPersistTaps="handled">
             <View style={{ marginBottom: 96 }}>
-              {cosponsoredLoading ? (
+              <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+                {(["sponsored", "cosponsored"] as const).map((kind) => {
+                  const selected = billKind === kind;
+                  return (
+                    <Pressable
+                      key={kind}
+                      onPress={() => setBillKind(kind)}
+                      style={({ pressed }) => ({
+                        paddingVertical: 6,
+                        paddingHorizontal: 14,
+                        borderRadius: 999,
+                        backgroundColor: selected ? "#E8F4FF" : "#efefef",
+                        transform: [{ scale: pressed ? 0.96 : 1 }],
+                      })}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 14,
+                          fontWeight: "600",
+                          color: selected ? "#008CFF" : "#535353",
+                        }}
+                      >
+                        {kind === "sponsored" ? "Sponsored" : "Cosponsored"}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <InfoButton
+                  slug="cosponsor"
+                  label="What's the difference between sponsoring and cosponsoring?"
+                  style={{ alignSelf: "center", marginLeft: 0 }}
+                />
+              </View>
+              {billsLoading ? (
                 <View
                   style={{
                     justifyContent: "center",
@@ -1483,24 +1927,70 @@ export default function OfficialDetail() {
                 </View>
               ) : (
                 <>
-                  <View style={componentStyles.legislationHeader}>
-                    <View style={componentStyles.legislationHeaderLeft}>
-                      <Pressable
-                        style={({ pressed }) => [
-                          componentStyles.button,
-                          { transform: [{ scale: pressed ? 0.96 : 1 }] },
-                        ]}
-                        onPress={() => setShowFilterModal(true)}
-                      >
-                        <Text style={componentStyles.legislationHeaderTotal}>
-                          {`${filteredCosponsored.length.toLocaleString()} in 119th · ${(cosponsoredData?.count ?? 0).toLocaleString()} all-time`}
+                  {/* Sort and search share a row with the totals when they
+                      fit, and drop below them together when they don't */}
+                  <View
+                    style={[
+                      componentStyles.legislationHeader,
+                      { flexWrap: "wrap", columnGap: 12 },
+                    ]}
+                  >
+                    <Pressable
+                      style={({ pressed }) => [
+                        componentStyles.button,
+                        {
+                          flexShrink: 1,
+                          transform: [{ scale: pressed ? 0.96 : 1 }],
+                        },
+                      ]}
+                      onPress={() => setShowFilterModal(true)}
+                      onLayout={onBillsTotalLayout}
+                    >
+                      {screenWidth < 390 ? (
+                        <View>
+                          <Text
+                            style={[
+                              componentStyles.legislationHeaderTotal,
+                              { fontSize: 12 },
+                            ]}
+                          >
+                            {`${shownBills.length.toLocaleString()} in 119th`}
+                          </Text>
+                          <Text
+                            style={[
+                              componentStyles.legislationHeaderTotal,
+                              { fontSize: 12 },
+                            ]}
+                          >
+                            {`${allTimeCount.toLocaleString()} all-time`}
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text
+                          style={[
+                            componentStyles.legislationHeaderTotal,
+                            { flexShrink: 1 },
+                          ]}
+                        >
+                          {`${shownBills.length.toLocaleString()} in 119th · ${allTimeCount.toLocaleString()} all-time`}
                         </Text>
-                        {showFilterModal ? (
-                          <ChevronUp size={16} color="#7B7C81" />
-                        ) : (
-                          <ChevronDown size={16} color="#7B7C81" />
-                        )}
-                      </Pressable>
+                      )}
+                      {showFilterModal ? (
+                        <ChevronUp size={16} color="#7B7C81" />
+                      ) : (
+                        <ChevronDown size={16} color="#7B7C81" />
+                      )}
+                    </Pressable>
+                    <View
+                      onLayout={onBillsSortLayout}
+                      style={{
+                        flexGrow: 1,
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 12,
+                      }}
+                    >
                       <Pressable
                         style={({ pressed }) => [
                           componentStyles.button,
@@ -1508,37 +1998,49 @@ export default function OfficialDetail() {
                         ]}
                         onPress={() => setShowSortDropdown(!showSortDropdown)}
                       >
-                        <Text style={componentStyles.sortText}>
+                        <Text
+                          style={[
+                            componentStyles.sortText,
+                            {
+                              fontSize: screenWidth < 390 ? 11 : 13,
+                              flexShrink: 1,
+                              marginRight: 0,
+                            },
+                            billsSortWrapped && { maxWidth: "100%" },
+                          ]}
+                        >
                           {selectedSort}
                         </Text>
-                        {showSortDropdown ? (
-                          <ChevronUp size={16} color="#7B7C81" />
-                        ) : (
-                          <ChevronDown size={16} color="#7B7C81" />
-                        )}
+                        <View style={{ flexShrink: 0 }}>
+                          {showSortDropdown ? (
+                            <ChevronUp size={16} color="#7B7C81" />
+                          ) : (
+                            <ChevronDown size={16} color="#7B7C81" />
+                          )}
+                        </View>
+                      </Pressable>
+                      <Pressable
+                        style={({ pressed }) => [
+                          componentStyles.button,
+                          { transform: [{ scale: pressed ? 0.75 : 1 }] },
+                        ]}
+                        onPress={() => setShowSearchModal(true)}
+                      >
+                        <Search size={24} color="#535353" />
                       </Pressable>
                     </View>
-                    <Pressable
-                      style={({ pressed }) => [
-                        componentStyles.button,
-                        { transform: [{ scale: pressed ? 0.75 : 1 }] },
-                      ]}
-                      onPress={() => setShowSearchModal(true)}
-                    >
-                      <Search size={24} color="#535353" />
-                    </Pressable>
                   </View>
 
-                  {filteredCosponsored.length === 0 ? (
+                  {shownBills.length === 0 ? (
                     <View style={{ paddingVertical: 60, alignItems: "center" }}>
                       <Text style={{ color: "#7B7C81", fontSize: 13 }}>
                         No legislation found
                       </Text>
                     </View>
                   ) : (
-                    filteredCosponsored.map((item: any, index: number) => (
+                    shownBills.map((item: any, index: number) => (
                       <LegislationCard
-                        key={`${item.type}-${item.number}-${item.congress}-${index}`}
+                        key={`${billKind}-${item.type}-${item.number}-${item.congress}-${index}`}
                         item={item}
                       />
                     ))
@@ -1565,9 +2067,9 @@ export default function OfficialDetail() {
         isVisible={showSearchModal}
         onClose={() => setShowSearchModal(false)}
         onSearch={setSearchQuery}
-        searchContext={activeTab === 2 ? "Sponsored" : "Cosponsored"}
+        searchContext={billKind === "sponsored" ? "Sponsored" : "Cosponsored"}
         items={toSearchable(
-          activeTab === 2 ? filteredSponsored : filteredCosponsored,
+          billKind === "sponsored" ? filteredSponsored : filteredCosponsored,
         )}
         onItemPress={(item) => {
           router.navigate(`/bill/${item.billType.toLowerCase()}${item.number}`);
@@ -1590,19 +2092,41 @@ export default function OfficialDetail() {
       <LegislationFilterModal
         visible={showFilterModal}
         onClose={() => setShowFilterModal(false)}
-        selectedChambers={selectedChambers}
-        selectedPolicyAreas={selectedPolicyAreas}
-        selectedLegislationTypes={selectedLegislationTypes}
+        selectedChambers={
+          billKind === "sponsored" ? sponsoredChambers : cosponsoredChambers
+        }
+        selectedPolicyAreas={
+          billKind === "sponsored"
+            ? sponsoredPolicyAreas
+            : cosponsoredPolicyAreas
+        }
+        selectedLegislationTypes={
+          billKind === "sponsored"
+            ? sponsoredLegislationTypes
+            : cosponsoredLegislationTypes
+        }
         toggleChamber={toggleChamber}
         togglePolicyArea={togglePolicyArea}
         toggleLegislationType={toggleLegislationType}
         onCancel={handleCancel}
         onApply={handleApply}
-        setSelectedChambers={setSelectedChambers}
-        setSelectedPolicyAreas={setSelectedPolicyAreas}
-        setSelectedLegislationTypes={setSelectedLegislationTypes}
+        setSelectedChambers={
+          billKind === "sponsored"
+            ? setSponsoredChambers
+            : setCosponsoredChambers
+        }
+        setSelectedPolicyAreas={
+          billKind === "sponsored"
+            ? setSponsoredPolicyAreas
+            : setCosponsoredPolicyAreas
+        }
+        setSelectedLegislationTypes={
+          billKind === "sponsored"
+            ? setSponsoredLegislationTypes
+            : setCosponsoredLegislationTypes
+        }
         resultCount={
-          activeTab === 1
+          billKind === "sponsored"
             ? filteredSponsored.length
             : filteredCosponsored.length
         }
@@ -1622,10 +2146,17 @@ export default function OfficialDetail() {
           type: "official",
           name: official.directOrderName,
           party: official.partyHistory?.[0]?.partyName?.charAt(0) || "",
-          role:
-            official.terms?.[0]?.chamber === "House of Representatives"
-              ? `Representative, ${official.state}${official.terms?.[0]?.district ? ` - District ${official.terms[0].district}` : ""}`
-              : `Senator, ${official.state}`,
+          role: (() => {
+            const t = official.terms?.[official.terms.length - 1];
+            const isHouse =
+              t?.chamber === "House of Representatives" ||
+              t?.chamber === "House" ||
+              isNonVotingSeat(official.state) ||
+              t?.district != null;
+            return isHouse
+              ? `${houseTitle(official.state).full}, ${official.state}${t?.district ? ` - District ${t.district}` : ""}`
+              : `Senator, ${official.state}`;
+          })(),
           photoUrl: official.depiction?.imageUrl,
         }}
       />
@@ -1643,6 +2174,7 @@ export default function OfficialDetail() {
         setSelectedNotifications={setSelectedNotifications}
         itemId={officialNotifId}
         itemType="official"
+        officialName={official?.directOrderName}
       />
 
       <NewListNameModal

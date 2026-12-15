@@ -34,10 +34,12 @@ import {
   ScrollView,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import PagerView from "react-native-pager-view";
 import JargonFootnotes from "../../components/JargonFootnotes";
 import AddModal from "../global_components/AddModal";
+import ErrorScreen from "../global_components/ErrorScreen";
 import LoadingSpinner from "../global_components/LoadingSpinner";
 import NewListNameModal from "../global_components/NewListNameModal";
 import ScreenTourOverlay, {
@@ -57,10 +59,18 @@ import Cosponsors from "./bill_components/Cosponsors";
 import FilterDropdown from "./bill_components/FilterDropdown";
 import OptionsModal from "./bill_components/OptionsModal";
 import SortDropdown from "./bill_components/SortDropdown";
-import VotingCard, { FollowedOfficial } from "./bill_components/VotingCard";
+import InfoButton from "../global_components/InfoButton";
+import VotingCard, {
+  FollowedOfficial,
+  VoteData,
+  VoteDetailModal,
+} from "./bill_components/VotingCard";
 import { styles as componentStyles } from "./styles";
 
+import FitText from "../global_components/FitText";
+import { houseTitle, roleOptions } from "../utils/officialTitle";
 import { storage } from "../utils/storage";
+import { trySwipeBack } from "../utils/swipeBackGuard";
 
 const TABS = ["details", "voting", "actions", "cosponsors"] as const;
 type TabName = (typeof TABS)[number];
@@ -117,6 +127,8 @@ const STATE_NAMES: { [key: string]: string } = {
   WI: "Wisconsin",
   WY: "Wyoming",
 };
+
+const TERRITORY_STATES = new Set(["GU", "VI", "AS", "MP", "PR", "DC"]);
 
 const BILL_STAGES: Record<string, string[]> = {
   // Standard bills
@@ -246,6 +258,7 @@ export default function BillDetail() {
   const [createdListName, setCreatedListName] = useState("");
 
   const [tourActive, setTourActive] = useState(false);
+  const [tourPending, setTourPending] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [tourLayouts, setTourLayouts] = useState<
     ({ x: number; y: number; width: number; height: number } | null)[]
@@ -263,6 +276,12 @@ export default function BillDetail() {
   const [followedOfficials, setFollowedOfficials] = useState<
     FollowedOfficial[]
   >([]);
+
+  const [titleExpanded, setTitleExpanded] = useState(false);
+  const [titleExceedsLimit, setTitleExceedsLimit] = useState(false);
+  const [selectedVote, setSelectedVote] = useState<VoteData | null>(null);
+
+  const { width: screenWidth } = useWindowDimensions();
 
   useFocusEffect(
     useCallback(() => {
@@ -294,108 +313,189 @@ export default function BillDetail() {
     }, []),
   );
 
-  type StageStatus = "empty" | "half" | "full";
+  type StageStatus =
+    | "empty"
+    | "half"
+    | "full"
+    | "vetoed"
+    | "pocket_vetoed"
+    | "veto_sustained"
+    | "failed";
 
-  const getBillStages = (bill: any): StageStatus[] => {
-    const action = (bill.latestAction?.text ?? "").toLowerCase();
+  // "failed" (a chamber voted and rejected a resolution) renders the same as
+  // a veto — a full red bar showing the stage was reached and rejected there,
+  // as opposed to "empty"/"half" which mean no vote has happened yet.
+  const isVetoStatus = (s: StageStatus) =>
+    s === "vetoed" || s === "pocket_vetoed" || s === "veto_sustained" || s === "failed";
+
+  // Text like "Rule H. Res. 1175 failed passage of House" (a *procedural
+  // rule* vote failing, unrelated to the bill's own passage) or "Motion to
+  // discharge ... rejected" proves free-text "failed"/"rejected" keyword
+  // matching alone is unsafe for regular bills — it can't tell a rejected
+  // recommit/discharge/cloture/rule motion from the bill itself failing.
+  // So real pass/fail determination for HR/S/HJRES/SJRES (and, once loaded,
+  // for resolutions too) comes from the structured roll-call vote data
+  // instead: pick each chamber's latest non-procedural vote and read its
+  // result directly, the same approach used for the Voting tab's data.
+  const PROCEDURAL_VOTE_PATTERN =
+    /cloture|motion to (proceed|commit|recommit|discharge|table)|quorum/i;
+
+  const latestChamberVote = (votes: any[] | undefined, chamber: string) => {
+    if (!votes || votes.length === 0) return null;
+    const substantive = votes.filter(
+      (v) =>
+        v.chamber === chamber &&
+        !PROCEDURAL_VOTE_PATTERN.test(v.result || "") &&
+        !PROCEDURAL_VOTE_PATTERN.test(v.question || ""),
+    );
+    if (substantive.length === 0) return null;
+    return substantive.reduce((latest, v) =>
+      new Date(v.date) > new Date(latest.date) ? v : latest,
+    );
+  };
+
+  const voteFailed = (result: string) => /fail|rejected|not agreed to/i.test(result || "");
+
+  const getBillStages = (bill: any, votes?: any[]): StageStatus[] => {
     const type = bill.type?.toUpperCase();
 
-    // Simple resolutions — single chamber
+    // Build a list of all action texts to check
+    const allTexts: string[] = [];
+    if (bill.latestAction?.text)
+      allTexts.push(bill.latestAction.text.toLowerCase());
+    if (Array.isArray(bill.actions)) {
+      bill.actions.forEach((a: any) => {
+        if (a.text) allTexts.push(a.text.toLowerCase());
+      });
+    }
+    const any = (keyword: string) => allTexts.some((a) => a.includes(keyword));
+
+    const houseVote = latestChamberVote(votes, "House");
+    const senateVote = latestChamberVote(votes, "Senate");
+
+    // Simple resolutions — single chamber. Prefer the real vote result once
+    // it's loaded; the free-text guess below only covers the gap before the
+    // Voting tab has been visited.
     if (type === "HRES" || type === "SRES") {
-      if (action.includes("passed") || action.includes("agreed to"))
-        return ["full", "full"];
+      const vote = type === "HRES" ? houseVote : senateVote;
+      if (vote) return ["full", voteFailed(vote.result) ? "failed" : "full"];
+      if (any("failed of passage") || any("not agreed to")) return ["full", "failed"];
+      if (any("passed") || any("agreed to")) return ["full", "full"];
       return ["full", "half"];
     }
 
-    // Concurrent resolutions — both chambers, no president
+    // Concurrent resolutions — same vote-first, per chamber.
     if (type === "HCONRES") {
-      if (
-        action.includes("passed senate") ||
-        action.includes("agreed to in senate")
-      )
+      if (senateVote) {
+        if (voteFailed(senateVote.result)) return ["full", "full", "failed"];
         return ["full", "full", "full"];
-      if (
-        action.includes("passed house") ||
-        action.includes("agreed to in house")
-      )
+      }
+      if (any("failed of passage in senate") || any("not agreed to in senate"))
+        return ["full", "full", "failed"];
+      if (any("passed senate") || any("agreed to in senate"))
+        return ["full", "full", "full"];
+      if (houseVote) {
+        if (voteFailed(houseVote.result)) return ["full", "failed", "empty"];
+        return ["full", "full", "half"];
+      }
+      if (any("failed of passage in house") || any("not agreed to in house"))
+        return ["full", "failed", "empty"];
+      if (any("passed house") || any("agreed to in house"))
         return ["full", "full", "half"];
       return ["full", "half", "empty"];
     }
     if (type === "SCONRES") {
-      if (
-        action.includes("passed house") ||
-        action.includes("agreed to in house")
-      )
+      if (houseVote) {
+        if (voteFailed(houseVote.result)) return ["full", "full", "failed"];
         return ["full", "full", "full"];
-      if (
-        action.includes("passed senate") ||
-        action.includes("agreed to in senate")
-      )
+      }
+      if (any("failed of passage in house") || any("not agreed to in house"))
+        return ["full", "full", "failed"];
+      if (any("passed house") || any("agreed to in house"))
+        return ["full", "full", "full"];
+      if (senateVote) {
+        if (voteFailed(senateVote.result)) return ["full", "failed", "empty"];
+        return ["full", "full", "half"];
+      }
+      if (any("failed of passage in senate") || any("not agreed to in senate"))
+        return ["full", "failed", "empty"];
+      if (any("passed senate") || any("agreed to in senate"))
         return ["full", "full", "half"];
       return ["full", "half", "empty"];
     }
 
     // Nominations
     if (type === "PN") {
-      if (action.includes("confirmed")) return ["full", "full", "full"];
-      if (action.includes("committee") || action.includes("hearing"))
-        return ["full", "full", "half"];
+      if (any("confirmed")) return ["full", "full", "full"];
+      if (any("committee") || any("hearing")) return ["full", "full", "half"];
       return ["full", "half", "empty"];
     }
 
     // Treaties
     if (type === "TREATY") {
-      if (action.includes("ratified")) return ["full", "full", "full"];
-      if (action.includes("committee") || action.includes("hearing"))
-        return ["full", "full", "half"];
+      if (any("ratified")) return ["full", "full", "full"];
+      if (any("committee") || any("hearing")) return ["full", "full", "half"];
       return ["full", "half", "empty"];
     }
 
-    // Standard bills and joint resolutions
-    if (
-      action.includes("became public law") ||
-      action.includes("signed by president") ||
-      action.includes("veto overridden")
-    )
+    // Standard bills and joint resolutions — veto/president cases (check in order)
+    if (any("became public law") || any("signed by president") || any("veto overridden"))
       return ["full", "full", "full", "full"];
 
-    if (
-      action.includes("presented to president") ||
-      action.includes("to president") ||
-      action.includes("vetoed by president")
-    )
+    // Pocket veto — no override possible since Congress was adjourned
+    if (any("pocket veto"))
+      return ["full", "full", "full", "pocket_vetoed"];
+
+    // Veto sustained — override vote attempted but failed
+    if (any("veto sustained") || any("override failed") || any("failed to override"))
+      return ["full", "full", "full", "veto_sustained"];
+
+    // Regular presidential veto — override may still be attempted
+    if (any("vetoed by president"))
+      return ["full", "full", "full", "vetoed"];
+
+    // Presented to president, awaiting action
+    if (any("presented to president") || any("to president"))
       return ["full", "full", "full", "half"];
 
+    // Real vote data (once loaded) takes priority over free-text guessing —
+    // free text alone can't distinguish the bill's own passage vote failing
+    // from an unrelated rule/recommit/discharge/cloture vote failing.
     if (type?.startsWith("H")) {
-      if (action.includes("passed senate") || action.includes("senate passed"))
+      if (senateVote) {
+        if (voteFailed(senateVote.result)) return ["full", "full", "failed", "empty"];
         return ["full", "full", "full", "half"];
+      }
+      if (any("passed senate") || any("senate passed"))
+        return ["full", "full", "full", "half"];
+      if (houseVote && voteFailed(houseVote.result))
+        return ["full", "failed", "empty", "empty"];
       if (
-        (action.includes("referred to") && action.includes("senate")) ||
-        (action.includes("senate") && !action.includes("passed house"))
+        any("passed house") ||
+        any("passed/agreed to in house") ||
+        any("on passage passed")
       )
         return ["full", "full", "half", "empty"];
-      if (
-        action.includes("passed house") ||
-        action.includes("passed/agreed to in house") ||
-        action.includes("on passage")
-      )
-        return ["full", "full", "half", "empty"];
+      if (any("senate")) return ["full", "full", "half", "empty"];
       return ["full", "half", "empty", "empty"];
     }
 
     if (type?.startsWith("S")) {
-      if (action.includes("passed house") || action.includes("house passed"))
+      if (houseVote) {
+        if (voteFailed(houseVote.result)) return ["full", "full", "failed", "empty"];
         return ["full", "full", "full", "half"];
+      }
+      if (any("passed house") || any("house passed"))
+        return ["full", "full", "full", "half"];
+      if (senateVote && voteFailed(senateVote.result))
+        return ["full", "failed", "empty", "empty"];
       if (
-        (action.includes("referred to") && action.includes("house")) ||
-        (action.includes("house") && !action.includes("passed senate"))
+        any("passed senate") ||
+        any("passed/agreed to in senate") ||
+        any("on passage passed")
       )
         return ["full", "full", "half", "empty"];
-      if (
-        action.includes("passed senate") ||
-        action.includes("passed/agreed to in senate")
-      )
-        return ["full", "full", "half", "empty"];
+      if (any("house")) return ["full", "full", "half", "empty"];
       return ["full", "half", "empty", "empty"];
     }
 
@@ -406,26 +506,29 @@ export default function BillDetail() {
     const type = bill.type?.toUpperCase();
 
     if (type === "HRES")
-      return ["Introduced", stages[1] === "full" ? "Passed House" : "In House"];
+      return [
+        "Introduced",
+        stages[1] === "full" ? "Passed House" : stages[1] === "failed" ? "Failed in House" : "In House",
+      ];
 
     if (type === "SRES")
       return [
         "Introduced",
-        stages[1] === "full" ? "Passed Senate" : "In Senate",
+        stages[1] === "full" ? "Passed Senate" : stages[1] === "failed" ? "Failed in Senate" : "In Senate",
       ];
 
     if (type === "HCONRES")
       return [
         "Introduced",
-        stages[1] === "full" ? "Passed House" : "In House",
-        stages[2] === "full" ? "Passed Senate" : "In Senate",
+        stages[1] === "full" ? "Passed House" : stages[1] === "failed" ? "Failed in House" : "In House",
+        stages[2] === "full" ? "Passed Senate" : stages[2] === "failed" ? "Failed in Senate" : "In Senate",
       ];
 
     if (type === "SCONRES")
       return [
         "Introduced",
-        stages[1] === "full" ? "Passed Senate" : "In Senate",
-        stages[2] === "full" ? "Passed House" : "In House",
+        stages[1] === "full" ? "Passed Senate" : stages[1] === "failed" ? "Failed in Senate" : "In Senate",
+        stages[2] === "full" ? "Passed House" : stages[2] === "failed" ? "Failed in House" : "In House",
       ];
 
     if (type === "PN")
@@ -442,22 +545,41 @@ export default function BillDetail() {
         stages[2] === "full" ? "Ratified" : "Pending",
       ];
 
-    const signedLabel =
-      stages[3] === "full" ? "Signed Into Law" : "To President";
+    // Determine the president-stage label based on what actually happened
+    const presidentLabel = (() => {
+      const s = stages[3];
+      if (s === "vetoed") return "Vetoed";
+      if (s === "pocket_vetoed") return "Pocket Vetoed";
+      if (s === "veto_sustained") return "Veto Sustained";
+      if (s === "full") {
+        // Distinguish a veto override from a regular signing
+        const texts: string[] = [];
+        if (bill.latestAction?.text)
+          texts.push(bill.latestAction.text.toLowerCase());
+        if (Array.isArray(bill.actions))
+          bill.actions.forEach((a: any) => {
+            if (a.text) texts.push(a.text.toLowerCase());
+          });
+        if (texts.some((t) => t.includes("veto overridden")))
+          return "Veto Overridden";
+        return "Signed Into Law";
+      }
+      return "To President";
+    })();
 
     if (type?.startsWith("S"))
       return [
         "Introduced",
         stages[1] === "full" ? "Passed Senate" : "In Senate",
         stages[2] === "full" ? "Passed House" : "In House",
-        signedLabel,
+        presidentLabel,
       ];
 
     return [
       "Introduced",
       stages[1] === "full" ? "Passed House" : "In House",
       stages[2] === "full" ? "Passed Senate" : "In Senate",
-      signedLabel,
+      presidentLabel,
     ];
   };
 
@@ -502,7 +624,7 @@ export default function BillDetail() {
         );
       },
       onPanResponderRelease: (_, gestureState) => {
-        if (gestureState.dx > 50 && Math.abs(gestureState.vx) > 0.3) {
+        if (gestureState.dx > 50 && Math.abs(gestureState.vx) > 0.3 && trySwipeBack()) {
           handleBack();
         }
       },
@@ -591,7 +713,7 @@ export default function BillDetail() {
     setTimeout(() => setShowActionToast(false), 1500);
   };
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["bill", id],
     queryFn: async () => {
       // console.log("queryFn start:", Date.now());
@@ -649,6 +771,7 @@ export default function BillDetail() {
     enabled: !!id,
     retry: 1,
     retryDelay: 1000,
+    staleTime: 5 * 60 * 1000, // add this
   });
 
   const { data: votesData, isLoading: votesLoading } = useQuery({
@@ -656,6 +779,7 @@ export default function BillDetail() {
     queryFn: () => billsService.getVotes(id as string, congress),
     enabled: !!id && votingVisited,
     retry: 1,
+    staleTime: 5 * 60 * 1000, // add this
   });
 
   const { data: cosponsorsData, isLoading: cosponsorsLoading } = useQuery({
@@ -663,6 +787,7 @@ export default function BillDetail() {
     queryFn: () => billsService.getCosponsors(id as string, congress),
     enabled: !!id && cosponsorsVisited,
     retry: 1,
+    staleTime: 5 * 60 * 1000, // add this
   });
 
   const bill = data?.bill;
@@ -702,17 +827,29 @@ export default function BillDetail() {
       if (isRelaunch) {
         await screenTour.clearRelaunchBillTour();
         await screenTour.markBillTourSeen();
-        setTimeout(() => setTourActive(true), 800);
+        setTourPending(true);
         return;
       }
       const seen = await screenTour.hasSeenBillTour();
       if (!seen) {
         await screenTour.markBillTourSeen();
-        setTimeout(() => setTourActive(true), 800);
+        setTourPending(true);
       }
     };
     checkTour();
   }, []);
+
+  // Wait for the bill content (and its refs) to actually be on screen before
+  // activating the tour — a fixed delay races the data fetch on slow loads
+  // and silently leaves the tour layouts null, so it never appears.
+  useEffect(() => {
+    if (!tourPending || tourActive || isLoading || error || !bill) return;
+    const timeout = setTimeout(() => {
+      setTourActive(true);
+      setTourPending(false);
+    }, 500);
+    return () => clearTimeout(timeout);
+  }, [tourPending, tourActive, isLoading, error, bill]);
 
   useEffect(() => {
     if (!tourActive) return;
@@ -806,6 +943,10 @@ export default function BillDetail() {
                 text.includes("presented to president") ||
                 text.includes("became public law") ||
                 text.includes("vetoed by president") ||
+                text.includes("pocket veto") ||
+                text.includes("veto overridden") ||
+                text.includes("veto sustained") ||
+                text.includes("override failed") ||
                 text.includes("enacted")
               );
             })
@@ -869,9 +1010,12 @@ export default function BillDetail() {
         id: c.bioguideId,
         name: c.name,
         party: c.party,
-        role: c.district
-          ? `Rep, ${STATE_NAMES[c.state] || c.state} - ${c.district}`
-          : `Senator, ${STATE_NAMES[c.state] || c.state}`,
+        role:
+          c.district != null || TERRITORY_STATES.has(c.state)
+            ? c.district > 0
+              ? `Rep, ${STATE_NAMES[c.state] || c.state}, ${c.district}`
+              : `${houseTitle(c.state).abbr}, ${STATE_NAMES[c.state] || c.state}`
+            : `Sen, ${STATE_NAMES[c.state] || c.state}`,
         photoUrl: c.photoUrl,
         update: c.isOriginalCosponsor
           ? "Original cosponsor"
@@ -942,6 +1086,10 @@ export default function BillDetail() {
   if (isLoading) {
     return (
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+        <View
+          {...backSwipePanResponder.panHandlers}
+          style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 20, zIndex: 10 }}
+        />
         <LoadingSpinner />
         <Text style={{ color: "#7B7C81", marginTop: 24 }}>
           {`Loading ${(id as string).toUpperCase()}...`}
@@ -952,8 +1100,58 @@ export default function BillDetail() {
 
   if (error || !bill) {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <Text>Error loading bill</Text>
+      <View style={{ flex: 1 }}>
+        <View
+          {...backSwipePanResponder.panHandlers}
+          style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 20, zIndex: 10 }}
+        />
+        <ErrorScreen
+          onRetry={refetch}
+          onBack={handleBack}
+          message="Could not load this bill"
+        />
+      </View>
+    );
+  }
+
+  if (!bill.latestAction?.actionDate) {
+    return (
+      <View style={{ flex: 1, backgroundColor: "#fff" }}>
+        <View
+          {...backSwipePanResponder.panHandlers}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 20,
+            zIndex: 10,
+          }}
+        />
+        <View style={componentStyles.headerBar}>
+          <Pressable
+            onPress={handleBack}
+            style={({ pressed }) => ({
+              transform: [{ scale: pressed ? 0.75 : 1 }],
+            })}
+          >
+            <ChevronLeft size={24} color="#535353" />
+          </Pressable>
+        </View>
+        <View
+          style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
+        >
+          <Text
+            style={{
+              color: "#7B7C81",
+              fontSize: 14,
+              textAlign: "center",
+              paddingHorizontal: 32,
+            }}
+          >
+            This bill has no legislative information available yet.
+          </Text>
+        </View>
       </View>
     );
   }
@@ -1051,6 +1249,18 @@ export default function BillDetail() {
 
   return (
     <View style={componentStyles.screen}>
+      {/* Edge swipe strip — must be outside PagerView so it isn't intercepted by horizontal page swipes */}
+      <View
+        {...backSwipePanResponder.panHandlers}
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: 20,
+          zIndex: 10,
+        }}
+      />
       {/* Header Bar */}
       <View style={componentStyles.headerBar}>
         <Pressable
@@ -1129,9 +1339,27 @@ export default function BillDetail() {
               </>
             )}
           </View>
-          <Text style={componentStyles.billNumber}>
-            {bill.type}.{bill.number} - {bill.title}
-          </Text>
+          <Pressable
+            onPress={() => titleExceedsLimit && setTitleExpanded((v) => !v)}
+          >
+            <Text
+              style={componentStyles.billNumber}
+              numberOfLines={titleExpanded ? undefined : 8}
+              ellipsizeMode="tail"
+              onTextLayout={(e) => {
+                if (!titleExceedsLimit && e.nativeEvent.lines.length >= 8) {
+                  setTitleExceedsLimit(true);
+                }
+              }}
+            >
+              {bill.type}.{bill.number} - {bill.title}
+            </Text>
+            {titleExceedsLimit && (
+              <Text style={{ fontSize: 11, color: "#008CFF", marginTop: 2 }}>
+                {titleExpanded ? "Tap to collapse" : "Tap to expand"}
+              </Text>
+            )}
+          </Pressable>
         </View>
       </View>
 
@@ -1188,22 +1416,10 @@ export default function BillDetail() {
       >
         {/* Page 0: Details */}
         <View key="0" style={{ flex: 1 }}>
-          {/* Edge swipe strip for back navigation */}
-          <View
-            {...backSwipePanResponder.panHandlers}
-            style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: 20,
-              zIndex: 10,
-            }}
-          />
           <ScrollView keyboardShouldPersistTaps="handled">
             {/* Bill Progress - Option B */}
             {(() => {
-              const stages = getBillStages(bill);
+              const stages = getBillStages(bill, votesData?.votes);
               const labels = getStageLabels(bill, stages);
               return (
                 <View
@@ -1218,16 +1434,22 @@ export default function BillDetail() {
                       if (!label)
                         return <View key={index} style={{ flex: 1 }} />;
                       const status = stages[index];
+                      const isVeto = isVetoStatus(status);
                       return (
                         <Text
                           key={index}
                           style={{
                             flex: 1,
-                            fontSize: 10,
-                            color: status === "empty" ? "#7B7C81" : "#1a1a1a",
+                            fontSize: screenWidth < 390 ? 8 : 10,
+                            color: isVeto
+                              ? "#dc2626"
+                              : status === "empty"
+                                ? "#7B7C81"
+                                : "#1a1a1a",
                             fontWeight: status === "empty" ? "400" : "600",
                             textAlign: "left",
-                            lineHeight: 13,
+                            lineHeight: screenWidth < 390 ? 11 : 13,
+                            paddingRight: 2,
                           }}
                           numberOfLines={2}
                         >
@@ -1237,32 +1459,35 @@ export default function BillDetail() {
                     })}
                   </View>
                   <View style={{ flexDirection: "row", gap: 3 }}>
-                    {stages.map((status, index) => (
-                      <View
-                        key={index}
-                        style={{
-                          flex: 1,
-                          height: 6,
-                          borderRadius: 3,
-                          backgroundColor: "#e0e0e0",
-                          overflow: "hidden",
-                        }}
-                      >
+                    {stages.map((status, index) => {
+                      const isVeto = isVetoStatus(status);
+                      return (
                         <View
+                          key={index}
                           style={{
-                            height: "100%",
-                            width:
-                              status === "full"
-                                ? "100%"
-                                : status === "half"
-                                  ? "50%"
-                                  : "0%",
-                            backgroundColor: "#008CFF",
+                            flex: 1,
+                            height: 6,
                             borderRadius: 3,
+                            backgroundColor: "#e0e0e0",
+                            overflow: "hidden",
                           }}
-                        />
-                      </View>
-                    ))}
+                        >
+                          <View
+                            style={{
+                              height: "100%",
+                              width:
+                                status === "full" || isVeto
+                                  ? "100%"
+                                  : status === "half"
+                                    ? "50%"
+                                    : "0%",
+                              backgroundColor: isVeto ? "#dc2626" : "#008CFF",
+                              borderRadius: 3,
+                            }}
+                          />
+                        </View>
+                      );
+                    })}
                   </View>
                 </View>
               );
@@ -1278,6 +1503,11 @@ export default function BillDetail() {
                   style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
                 >
                   <Text style={componentStyles.detailTitle}>Status: </Text>
+                  <InfoButton
+                    slug="bill-status"
+                    label="How does a bill become law?"
+                    style={{ marginLeft: 0 }}
+                  />
                   <Text style={componentStyles.status}>
                     {bill.latestAction?.text || "Introduced"}
                   </Text>
@@ -1320,6 +1550,11 @@ export default function BillDetail() {
 
             <View style={componentStyles.details}>
               <Text style={componentStyles.detailTitle}>Type: </Text>
+              <InfoButton
+                slug="bill-types"
+                label="What do the types of bills mean?"
+                style={{ marginLeft: 0 }}
+              />
               <Text style={componentStyles.detailInfo}>
                 {getBillTypeName(bill.type, bill.originChamber)}
               </Text>
@@ -1429,10 +1664,22 @@ export default function BillDetail() {
                 </Text>
               )}
               <Pressable
-                onPress={() => {
-                  const url = `https://www.congress.gov/bill/${bill.congress}th-congress/${bill.originChamber?.toLowerCase() === "house" ? "house" : "senate"}-bill/${bill.number}`;
-                  Linking.openURL(url);
-                }}
+              onPress={() => {
+                const typeMap: Record<string, string> = {
+                  HR: "house-bill",
+                  HRES: "house-resolution",
+                  HJRES: "house-joint-resolution",
+                  HCONRES: "house-concurrent-resolution",
+                  S: "senate-bill",
+                  SRES: "senate-resolution",
+                  SJRES: "senate-joint-resolution",
+                  SCONRES: "senate-concurrent-resolution",
+                };
+                const billType = typeMap[bill.type?.toUpperCase()] ?? "house-bill";
+                const congress = bill.congress ?? 119;
+                const url = `https://www.congress.gov/bill/${congress}th-congress/${billType}/${bill.number}`;
+                Linking.openURL(url);
+              }}
                 style={{
                   flexDirection: "row",
                   gap: 4,
@@ -1469,13 +1716,11 @@ export default function BillDetail() {
                 }}
               >
                 <View style={{ flex: 1 }}>
-                  <View style={{ alignSelf: "flex-start", height: 20 }}>
+                  {/* A minimum, so large system text isn't cut off */}
+                  <View style={{ alignSelf: "flex-start", minHeight: 20 }}>
                     {!showAmendments ? (
                       <Text
-                        style={[
-                          componentStyles.detailTitle,
-                          { lineHeight: 20 },
-                        ]}
+                        style={componentStyles.detailTitle}
                       >
                         Amendments ({bill.amendments?.length || 0})
                       </Text>
@@ -1486,7 +1731,6 @@ export default function BillDetail() {
                             flexDirection: "row",
                             alignItems: "center",
                             gap: 4,
-                            flex: 1,
                             transform: [{ scale: pressed ? 0.96 : 1 }],
                           },
                         ]}
@@ -1496,10 +1740,7 @@ export default function BillDetail() {
                         }}
                       >
                         <Text
-                          style={[
-                            componentStyles.detailTitle,
-                            { lineHeight: 16 },
-                          ]}
+                          style={componentStyles.detailTitle}
                         >
                           Amendments ({displayedAmendments.length})
                         </Text>
@@ -1679,12 +1920,36 @@ export default function BillDetail() {
             contentContainerStyle={{ paddingTop: 1 }}
           >
             <View style={{ marginBottom: 96 }}>
+              {votingVisited && !votesLoading && (
+                // What yea, nay and roll call mean, and why some votes need
+                // two-thirds
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "flex-end",
+                    alignItems: "center",
+                    paddingHorizontal: 16,
+                    // The same space above, from the tabs, as below, to the
+                    // first vote's card, which has no margin of its own
+                    paddingVertical: 12,
+                  }}
+                >
+                  <Text style={{ fontSize: 13, color: "#7B7C81" }}>
+                    How votes work
+                  </Text>
+                  <InfoButton
+                    slug="roll-call-vote"
+                    label="How do votes in Congress work?"
+                  />
+                </View>
+              )}
               {votingVisited && (
                 <VotingCard
                   votes={votesData?.votes ?? []}
                   voiceVotes={votesData?.voiceVotes ?? []}
                   isLoading={votesLoading}
                   followedOfficials={followedOfficials}
+                  onSeeAll={setSelectedVote}
                 />
               )}
             </View>
@@ -1740,6 +2005,11 @@ export default function BillDetail() {
       </PagerView>
 
       {/* Modals - outside PagerView */}
+      <VoteDetailModal
+        vote={selectedVote}
+        onClose={() => setSelectedVote(null)}
+        followedOfficials={followedOfficials}
+      />
       <SortDropdown
         showSortDropdown={showAmendmentsSort}
         setShowSortDropdown={setShowAmendmentsSort}
@@ -1989,9 +2259,12 @@ export default function BillDetail() {
       ? `https://bioguide.congress.gov/bioguide/photo/${sponsor.bioguideId[0]}/${sponsor.bioguideId}.jpg`
       : null;
 
-    const role = sponsor.district
-      ? `Representative, ${STATE_NAMES[sponsor.state] ?? sponsor.state}, District ${sponsor.district}`
-      : `Senator, ${STATE_NAMES[sponsor.state] ?? sponsor.state}`;
+    const role = roleOptions({
+      house: sponsor.district != null || TERRITORY_STATES.has(sponsor.state),
+      state: sponsor.state,
+      place: STATE_NAMES[sponsor.state] ?? sponsor.state,
+      district: sponsor.district,
+    });
 
     return (
       <Pressable
@@ -2031,17 +2304,17 @@ export default function BillDetail() {
             )}
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={componentStyles.name}>
+            <Text style={componentStyles.name} numberOfLines={1}>
               {sponsor.firstName} {sponsor.lastName}
             </Text>
-            <View style={componentStyles.metaRow}>
+            <View style={[componentStyles.metaRow, { flexWrap: "nowrap" }]}>
               {sponsor.party ? (
                 <>
                   <Text style={componentStyles.subtitle}>{sponsor.party}</Text>
                   <Text style={componentStyles.separator}>·</Text>
                 </>
               ) : null}
-              <Text style={componentStyles.subtitle}>{role}</Text>
+              <FitText style={componentStyles.subtitle} options={role} />
             </View>
           </View>
         </View>

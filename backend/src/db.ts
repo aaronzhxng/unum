@@ -52,6 +52,11 @@ try {
   );
 } catch {}
 
+// Migration: add latest_action_text column
+try {
+  db.exec(`ALTER TABLE bills ADD COLUMN latest_action_text TEXT`);
+} catch {}
+
 // Migration: add notified_bills table if it doesn't exist
 try {
   db.exec(`
@@ -61,6 +66,24 @@ try {
       notified_date TEXT NOT NULL,
       PRIMARY KEY (token, bill_id, notified_date)
     )
+  `);
+} catch {}
+
+// Migration: add congress_cache table for persistent API response caching
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS congress_cache (
+      cache_key TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      cached_at INTEGER NOT NULL
+    )
+  `);
+} catch {}
+
+// Migration: add index on cached_at for TTL cleanup
+try {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_congress_cache_cached_at ON congress_cache(cached_at)
   `);
 } catch {}
 

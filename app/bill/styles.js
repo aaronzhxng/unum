@@ -1,4 +1,17 @@
-import { Platform, StyleSheet } from "react-native"; // ✅ ADD THIS LINE
+import { Dimensions, Platform, StyleSheet } from "react-native";
+const { height: SCREEN_HEIGHT } = Dimensions.get("window");
+const headerPaddingTop =
+  SCREEN_HEIGHT < 700
+    ? Platform.OS === "ios"
+      ? 44
+      : 32
+    : SCREEN_HEIGHT < 800
+      ? Platform.OS === "ios"
+        ? 52
+        : 40
+      : Platform.OS === "ios"
+        ? 63
+        : 48;
 
 export const styles = StyleSheet.create({
   screen: {
@@ -10,7 +23,7 @@ export const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === "ios" ? 63 : 48,
+    paddingTop: headerPaddingTop,
   },
   headerRight: {
     flexDirection: "row",
@@ -66,6 +79,8 @@ export const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 6,
     marginRight: 48,
+    // Wraps within the screen instead of running off its right edge
+    flexShrink: 1,
   },
   tabsNegative: {
     marginHorizontal: 0,
@@ -83,7 +98,9 @@ export const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#555",
     marginBottom: -2,
-    height: 42,
+    // A minimum, so large system text grows the tab instead of being cut
+    // off by the line under it
+    minHeight: 42,
   },
   tabActive: {
     color: "#000",
@@ -112,6 +129,8 @@ export const styles = StyleSheet.create({
   detailInfo: {
     fontSize: 14,
     color: "#535353",
+    // Wraps within the screen instead of running off its right edge
+    flexShrink: 1,
     // marginRight: 84,
   },
   section: {

@@ -14,6 +14,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   BackHandler,
@@ -37,11 +38,14 @@ import NewListNameModal from "../global_components/NewListNameModal";
 import ReportErrorModal from "../global_components/ReportErrorModal";
 import SearchModal from "../global_components/SearchModal";
 import { styles as componentStyles } from "../global_styles/styles";
-import { billsService } from "../services/bills";
+import { billSync, billsService } from "../services/bills";
+import { abbrevBillType } from "../utils/billTypeAbbr";
 import { billCongressCache } from "../utils/billCongressCache";
 import { getBillIcon } from "../utils/billIcons";
+import { useWrapped } from "../utils/useWrapped";
 import { LIST_UPDATED, listEvents } from "../utils/listEvents";
 import { storage } from "../utils/storage";
+import { billTitleLines } from "../utils/billTitleLines";
 
 function useDebounced<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState<T>(value);
@@ -52,6 +56,24 @@ function useDebounced<T>(value: T, delay: number): T {
   return debounced;
 }
 
+const actionTime = (bill: any) =>
+  new Date(bill.latestAction?.actionDate ?? bill.updateDate ?? 0).getTime();
+
+// Bills with the same date, in a steady order: by type, then by number
+const BILL_TYPE_ORDER = [
+  "HR",
+  "S",
+  "HJRES",
+  "SJRES",
+  "HCONRES",
+  "SCONRES",
+  "HRES",
+  "SRES",
+];
+const compareBillNumbers = (a: any, b: any) =>
+  BILL_TYPE_ORDER.indexOf(a.type) - BILL_TYPE_ORDER.indexOf(b.type) ||
+  Number(a.number) - Number(b.number);
+
 export default function LegislationScreen() {
   const filterButtonRef = useRef<View>(null);
   const optionsButtonRef = useRef<View>(null);
@@ -59,8 +81,10 @@ export default function LegislationScreen() {
   const { setTabBarHidden } = useTabBar();
 
   const [showSearchModal, setShowSearchModal] = useState(false);
+  const [searchInstantOpen, setSearchInstantOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFallbackResults, setSearchFallbackResults] = useState<any[]>([]);
+  const searchNavigatedAwayRef = useRef(false);
 
   const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [showSortDropdown, setShowSortDropdown] = useState(false);
@@ -113,6 +137,15 @@ export default function LegislationScreen() {
     }
     return "Congress";
   };
+
+  // With large system text, the sort menu drops below the chamber filter.
+  // The search and options icons then line up with the filter's row.
+  const {
+    wrapped: sortWrapped,
+    onFirstLayout: onFilterLayout,
+    onSecondLayout: onSortLayout,
+  } = useWrapped();
+  const [titleHeight, setTitleHeight] = useState(0);
 
   const [showReportModal, setShowReportModal] = useState(false);
   const handleReportError = () => setShowReportModal(true);
@@ -192,6 +225,11 @@ export default function LegislationScreen() {
     setTimeout(() => setShowActionToast(false), 1500);
   };
 
+  const updatingBills = useSyncExternalStore(
+    billSync.subscribe,
+    billSync.isSyncing,
+  );
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["bills", "v2"],
     queryFn: billsService.getAll,
@@ -207,6 +245,18 @@ export default function LegislationScreen() {
         queryClient.invalidateQueries({ queryKey: ["bills", "v2"] });
       }
     }, []),
+  );
+
+  // Reopen the search modal when returning from a bill/official detail screen
+  // that was opened from within the search results.
+  useFocusEffect(
+    useCallback(() => {
+      if (searchNavigatedAwayRef.current && searchQuery) {
+        searchNavigatedAwayRef.current = false;
+        setSearchInstantOpen(true);
+        setShowSearchModal(true);
+      }
+    }, [searchQuery]),
   );
 
   const allBills: any[] = useMemo(() => data?.bills || [], [data?.bills]);
@@ -294,15 +344,11 @@ export default function LegislationScreen() {
       );
     } else if (selectedSort === "Recent Action") {
       filtered.sort(
-        (a, b) =>
-          new Date(b.latestAction?.actionDate ?? b.updateDate ?? 0).getTime() -
-          new Date(a.latestAction?.actionDate ?? a.updateDate ?? 0).getTime(),
+        (a, b) => actionTime(b) - actionTime(a) || compareBillNumbers(a, b),
       );
     } else if (selectedSort === "Oldest First") {
       filtered.sort(
-        (a, b) =>
-          new Date(a.latestAction?.actionDate ?? a.updateDate ?? 0).getTime() -
-          new Date(b.latestAction?.actionDate ?? b.updateDate ?? 0).getTime(),
+        (a, b) => actionTime(a) - actionTime(b) || compareBillNumbers(a, b),
       );
     }
     return filtered;
@@ -436,6 +482,43 @@ export default function LegislationScreen() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // What the search looks through: the loaded bills, then any others the
+  // server found. Built only when either changes, not on every keystroke.
+  const searchItems = useMemo(
+    () => [
+      ...bills.map((item: any) => ({
+        ...item,
+        type: "bill",
+        billType: item.type,
+        name: `${item.type}.${item.number} - ${item.title}`,
+        title: undefined,
+        date: item.latestAction?.actionDate,
+        policyArea: item.policyArea?.name ?? null,
+        latestAction: (item.latestAction as any)?.text ?? item.latestAction,
+      })),
+      ...searchFallbackResults
+        .filter(
+          (b: any) =>
+            !bills.some(
+              (existing: any) =>
+                `${existing.type}${existing.number}` === `${b.type}${b.number}`,
+            ),
+        )
+        .map((item: any) => ({
+          ...item,
+          type: "bill",
+          billType: item.type ?? item.billType,
+          name: `${item.type ?? item.billType}.${item.number} - ${item.title}`,
+          title: undefined,
+          date: item.latestAction?.actionDate,
+          policyArea: item.policyArea?.name ?? item.policyArea ?? null,
+          latestAction: item.latestAction?.text ?? null,
+          congress: item.congress ?? 119,
+        })),
+    ],
+    [bills, searchFallbackResults],
+  );
+
   if (isLoading) {
     return (
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
@@ -454,15 +537,37 @@ export default function LegislationScreen() {
   return (
     <View style={componentStyles.container}>
       {/* Header */}
-      <View style={componentStyles.headerBar}>
-        <View style={componentStyles.headerLeft}>
+      <View
+        style={[
+          componentStyles.headerBar,
+          { alignItems: sortWrapped ? "flex-start" : "center" },
+        ]}
+      >
+        {/* The sort menu moves to its own row when it and the filter don't
+            fit side by side */}
+        <View
+          style={[
+            componentStyles.headerLeft,
+            {
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              minWidth: 0,
+              flexWrap: "wrap",
+              columnGap: 12,
+            },
+          ]}
+        >
+          {/* Chamber filter */}
           <Pressable
             onPress={() => {
               setShowSortDropdown(false);
               handleFilterOpen();
             }}
+            onLayout={onFilterLayout}
             style={({ pressed }) => ({
               transform: [{ scale: pressed ? 0.96 : 1 }],
+              flexShrink: 0,
             })}
           >
             <View
@@ -470,7 +575,10 @@ export default function LegislationScreen() {
               collapsable={false}
               style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
             >
-              <Text style={[componentStyles.header, { alignItems: "center" }]}>
+              <Text
+                style={[componentStyles.header, { alignItems: "center" }]}
+                onLayout={(e) => setTitleHeight(e.nativeEvent.layout.height)}
+              >
                 {getFilterLabel()}
               </Text>
               {showFilterModal ? (
@@ -489,45 +597,62 @@ export default function LegislationScreen() {
             </View>
           </Pressable>
 
+          {/* Sort dropdown */}
           <Pressable
             onPress={() => {
               setShowFilterModal(false);
               setShowSortDropdown(!showSortDropdown);
             }}
+            onLayout={onSortLayout}
             style={({ pressed }) => ({
               transform: [{ scale: pressed ? 0.96 : 1 }],
-              marginLeft: 12,
+              flexShrink: 1,
+              marginTop: sortWrapped ? -8 : 0,
+              // More room above the first card when it has its own row
+              marginBottom: sortWrapped ? 8 : 0,
             })}
           >
             <View
-              style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+              }}
             >
               <Text
                 style={[
                   componentStyles.header,
-                  { fontSize: 16, fontWeight: 500 },
+                  { fontSize: 16, fontWeight: "500", flexShrink: 1 },
                 ]}
+                numberOfLines={1}
               >
                 {selectedSort}
               </Text>
-              {showSortDropdown ? (
-                <ChevronUp
-                  size={20}
-                  color="#535353"
-                  style={{ marginBottom: 12 }}
-                />
-              ) : (
-                <ChevronDown
-                  size={20}
-                  color="#535353"
-                  style={{ marginBottom: 12 }}
-                />
-              )}
+              <View style={{ flexShrink: 0 }}>
+                {showSortDropdown ? (
+                  <ChevronUp
+                    size={20}
+                    color="#535353"
+                    style={{ marginBottom: 12 }}
+                  />
+                ) : (
+                  <ChevronDown
+                    size={20}
+                    color="#535353"
+                    style={{ marginBottom: 12 }}
+                  />
+                )}
+              </View>
             </View>
           </Pressable>
         </View>
 
-        <View style={componentStyles.headerRight}>
+        <View
+          style={[
+            componentStyles.headerRight,
+            sortWrapped && { marginTop: Math.max(0, (titleHeight - 24) / 2) },
+          ]}
+        >
           <Pressable
             onPress={() => setShowSearchModal(true)}
             style={({ pressed }) => ({
@@ -549,6 +674,18 @@ export default function LegislationScreen() {
         </View>
       </View>
 
+      {updatingBills && (
+        <Text
+          style={{
+            color: "#7B7C81",
+            fontSize: 12,
+            textAlign: "center",
+            paddingVertical: 4,
+          }}
+        >
+          Updating bills…
+        </Text>
+      )}
       {isFiltering ? (
         <View
           style={{
@@ -601,41 +738,19 @@ export default function LegislationScreen() {
 
       <SearchModal
         isVisible={showSearchModal}
-        onClose={() => setShowSearchModal(false)}
+        skipEntryAnimation={searchInstantOpen}
+        onClose={() => {
+          setSearchInstantOpen(false);
+          setShowSearchModal(false);
+        }}
+        onNavigatingAway={() => {
+          searchNavigatedAwayRef.current = true;
+          setShowSearchModal(false);
+        }}
         onSearch={setSearchQuery}
         searchContext={getFilterLabel()}
-        items={[
-          ...bills.map((item: any) => ({
-            ...item,
-            type: "bill",
-            billType: item.type,
-            name: `${item.type}.${item.number} - ${item.title}`,
-            title: undefined,
-            date: item.latestAction?.actionDate,
-            policyArea: item.policyArea?.name ?? null,
-            latestAction: (item.latestAction as any)?.text ?? item.latestAction,
-          })),
-          ...searchFallbackResults
-            .filter(
-              (b: any) =>
-                !bills.some(
-                  (existing: any) =>
-                    `${existing.type}${existing.number}` ===
-                    `${b.type}${b.number}`,
-                ),
-            )
-            .map((item: any) => ({
-              ...item,
-              type: "bill",
-              billType: item.type ?? item.billType,
-              name: `${item.type ?? item.billType}.${item.number} - ${item.title}`,
-              title: undefined,
-              date: item.latestAction?.actionDate,
-              policyArea: item.policyArea?.name ?? item.policyArea ?? null,
-              latestAction: item.latestAction?.text ?? null,
-              congress: item.congress ?? 119,
-            })),
-        ]}
+        items={searchItems}
+        historyKey="legislation"
         onItemPress={(item) => {
           billCongressCache.set(
             `${item.billType.toLowerCase()}${item.number}`,
@@ -948,7 +1063,7 @@ const BillCard = React.memo(function BillCard({
             style={{
               backgroundColor: dotColor,
               borderRadius: 6,
-              paddingHorizontal: 6,
+              paddingHorizontal: 4,
               paddingVertical: 4,
               marginBottom: 6,
               alignItems: "center",
@@ -958,8 +1073,11 @@ const BillCard = React.memo(function BillCard({
             <Text
               style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}
               numberOfLines={1}
+              // Long numbers like HR.10035 shrink slightly instead of cutting off
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
             >
-              {item.type}.{item.number}
+              {abbrevBillType(item.type)}.{item.number}
             </Text>
           </View>
           <Image
@@ -1007,7 +1125,7 @@ const BillCard = React.memo(function BillCard({
                 </>
               )}
             </View>
-            <Text style={componentStyles.name} numberOfLines={2}>
+            <Text style={componentStyles.name} numberOfLines={billTitleLines()}>
               {item.title}
             </Text>
           </View>

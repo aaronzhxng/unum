@@ -1,21 +1,25 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { useRouter } from "expo-router";
-import { Check } from "lucide-react-native";
+import { Check, ChevronDown, ChevronUp } from "lucide-react-native";
 import React, { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useOnboarding } from "../context/OnboardingContext";
+import { houseTitle } from "../utils/officialTitle";
 
 const STATES = [
   "Alabama",
   "Alaska",
+  "American Samoa",
   "Arizona",
   "Arkansas",
   "California",
   "Colorado",
   "Connecticut",
   "Delaware",
+  "District of Columbia",
   "Florida",
   "Georgia",
+  "Guam",
   "Hawaii",
   "Idaho",
   "Illinois",
@@ -40,15 +44,18 @@ const STATES = [
   "New York",
   "North Carolina",
   "North Dakota",
+  "Northern Mariana Islands",
   "Ohio",
   "Oklahoma",
   "Oregon",
   "Pennsylvania",
+  "Puerto Rico",
   "Rhode Island",
   "South Carolina",
   "South Dakota",
   "Tennessee",
   "Texas",
+  "U.S. Virgin Islands",
   "Utah",
   "Vermont",
   "Virginia",
@@ -57,6 +64,15 @@ const STATES = [
   "Wisconsin",
   "Wyoming",
 ];
+
+const TERRITORIES = new Set([
+  "American Samoa",
+  "District of Columbia",
+  "Guam",
+  "Northern Mariana Islands",
+  "Puerto Rico",
+  "U.S. Virgin Islands",
+]);
 
 export default function PickStateScreen() {
   const router = useRouter();
@@ -98,14 +114,16 @@ export default function PickStateScreen() {
             marginTop: 32,
           }}
         >
-          Set a priority state
+          Set a priority state or territory
         </Text>
         <Text style={{ fontSize: 15, color: "#535353", lineHeight: 22 }}>
-          {familiarityLevel === "low"
-            ? "Every state has two senators in Congress. Pick yours to follow what they're working on. Their work is meant to amplify your state's needs on a national level."
-            : familiarityLevel === "high"
-              ? "Set a priority state to track legislative activity from your delegation."
-              : "Get notified about new bills introduced by senators from your state."}
+          {priorityState && TERRITORIES.has(priorityState)
+            ? "Territories and DC have a non-voting member of the House instead of senators. You can still follow their work in Congress."
+            : familiarityLevel === "low"
+              ? "Every state has two senators in Congress, and each territory has a non-voting member of the House. Pick yours to follow what they're working on. Their work is meant to amplify your community's needs on a national level."
+              : familiarityLevel === "high"
+                ? "Set a priority state or territory to track legislative activity from your delegation."
+                : "Get notified about new bills introduced by the members of Congress from your state or territory."}
         </Text>
       </View>
 
@@ -134,9 +152,17 @@ export default function PickStateScreen() {
               fontWeight: priorityState ? "600" : "400",
             }}
           >
-            {priorityState ?? "Select a state..."}
+            {priorityState ?? "Select a state or territory..."}
           </Text>
-          {priorityState && <Check size={20} color="#008CFF" strokeWidth={3} />}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {priorityState ? (
+              <Check size={20} color="#008CFF" strokeWidth={3} />
+            ) : showList ? (
+              <ChevronUp size={20} color="#7B7C81" />
+            ) : (
+              <ChevronDown size={20} color="#7B7C81" />
+            )}
+          </View>
         </Pressable>
 
         {showList && (
@@ -192,6 +218,21 @@ export default function PickStateScreen() {
                 </Pressable>
               ))}
             </ScrollView>
+          </View>
+        )}
+
+        {priorityState && TERRITORIES.has(priorityState) && (
+          <View
+            style={{
+              backgroundColor: "#FFF8E1",
+              borderRadius: 12,
+              padding: 14,
+              marginTop: 12,
+            }}
+          >
+            <Text style={{ fontSize: 14, color: "#7A5C00", lineHeight: 20 }}>
+              {`${priorityState === "District of Columbia" ? "DC" : priorityState} has no senators. You'll be shown your non-voting ${houseTitle(priorityState).full.toLowerCase()} in the House instead.`}
+            </Text>
           </View>
         )}
       </View>

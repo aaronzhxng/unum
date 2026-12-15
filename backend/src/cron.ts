@@ -67,7 +67,7 @@ const sendNotifications = async (
   }
   for (const chunk of chunks) {
     try {
-      await axios.post(
+      const pushResponse = await axios.post(
         EXPO_PUSH_URL,
         chunk.map((msg) => ({
           ...msg,
@@ -78,14 +78,19 @@ const sendNotifications = async (
           headers: { "Content-Type": "application/json" },
         },
       );
+      console.log("Push API response:", JSON.stringify(pushResponse.data));
     } catch (error) {
       console.error("Error sending push notifications:", error);
     }
   }
 };
 
-const getAllRegistrations = () => {
-  return db.prepare("SELECT * FROM push_registrations").all() as {
+const getAllRegistrations = (filterToken?: string) => {
+  const sql = filterToken
+    ? "SELECT * FROM push_registrations WHERE token = ?"
+    : "SELECT * FROM push_registrations";
+  const args = filterToken ? [filterToken] : [];
+  return db.prepare(sql).all(...args) as {
     token: string;
     policy_areas: string;
     followed_states: string;
@@ -104,19 +109,59 @@ const getLastChecked = (): string => {
 //   return "2026-04-14";
 // };
 
+const officialBillTitle = (officialName: string, actionText: string | null): string => {
+  const a = (actionText ?? "").toLowerCase();
+  if (a.includes("became public law") || a.includes("signed by president"))
+    return `${officialName}: Bill signed into law`;
+  if (a.includes("passed") || a.includes("agreed to") || a.includes("adopted"))
+    return `${officialName}: Bill passed`;
+  if (a.includes("failed") || a.includes("rejected") || a.includes("not agreed to"))
+    return `${officialName}: Bill failed`;
+  if (a.includes("introduced") || a.includes("referred to"))
+    return `${officialName} introduced a bill`;
+  return `${officialName}: Bill update`;
+};
+
+const truncateBillName = (name: string, maxLength = 50): string => {
+  if (name.length <= maxLength) return name;
+  const cut = name.slice(0, maxLength);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${cut.slice(0, lastSpace > 20 ? lastSpace : maxLength)}…`;
+};
+
+const getBillDisplayName = (billId: string): string => {
+  const row = db
+    .prepare(`SELECT title FROM bills WHERE bill_id = ?`)
+    .get(billId) as { title: string | null } | undefined;
+  return truncateBillName(row?.title || billId.toUpperCase());
+};
+
+const billActionTitle = (policyArea: string, actionText: string | null): string => {
+  const a = (actionText ?? "").toLowerCase();
+  if (a.includes("became public law") || a.includes("signed by president"))
+    return `Signed into law: ${policyArea}`;
+  if (a.includes("passed") || a.includes("agreed to") || a.includes("adopted"))
+    return `Vote passed: ${policyArea}`;
+  if (a.includes("failed") || a.includes("rejected") || a.includes("not agreed to"))
+    return `Vote failed: ${policyArea}`;
+  if (a.includes("introduced") || a.includes("referred to"))
+    return `New bill: ${policyArea}`;
+  return `${policyArea}: Recent update`;
+};
+
 // ── Check 1: New bills in followed policy areas / states ──────────────────────
 // Uses Railway SQLite bills table — no Congress.gov API needed
 
-const checkNewBills = async () => {
+const checkNewBills = async (filterToken?: string) => {
   console.log("Checking for new bills...");
-  const registrations = getAllRegistrations();
+  const registrations = getAllRegistrations(filterToken);
   const messages: { to: string; title: string; body: string; data?: any }[] =
     [];
   const since = getLastChecked();
 
   const recentBills = db
     .prepare(
-      `SELECT bill_id, type, number, title, policy_area, sponsor_state
+      `SELECT bill_id, type, number, title, policy_area, sponsor_state, latest_action_text
      FROM bills
      WHERE latest_action_date >= ?
        AND type IN ('HR', 'S')
@@ -129,13 +174,10 @@ const checkNewBills = async () => {
     title: string;
     policy_area: string;
     sponsor_state: string | null;
+    latest_action_text: string | null;
   }[];
 
   console.log(`Found ${recentBills.length} recent bills since ${since}`);
-  console.log(
-    `Sample update_dates:`,
-    (recentBills as any[]).slice(0, 3).map((b) => b.update_date),
-  );
 
   for (const reg of registrations) {
     const followedPolicyAreas: string[] = JSON.parse(reg.policy_areas || "[]");
@@ -158,8 +200,8 @@ const checkNewBills = async () => {
       ) {
         messages.push({
           to: reg.token,
-          title: `${bill.policy_area}: Recent update`,
-          body: `${bill.type}.${bill.number} — ${bill.title}`,
+          title: billActionTitle(bill.policy_area, bill.latest_action_text),
+          body: bill.title,
           data: { billId },
         });
         policyAreaCounts[bill.policy_area] =
@@ -175,8 +217,8 @@ const checkNewBills = async () => {
         if (matchedState && (stateCounts[matchedState] ?? 0) < 4) {
           messages.push({
             to: reg.token,
-            title: `New bill from ${matchedState}`,
-            body: `${bill.type}.${bill.number} — ${bill.title}`,
+            title: billActionTitle(matchedState, bill.latest_action_text),
+            body: bill.title,
             data: { billId },
           });
           stateCounts[matchedState] = (stateCounts[matchedState] ?? 0) + 1;
@@ -215,9 +257,9 @@ const checkNewBills = async () => {
 
 // ── Check 2: Status changes on followed bills ─────────────────────────────────
 
-const checkFollowedBills = async () => {
+const checkFollowedBills = async (filterToken?: string) => {
   console.log("Checking followed bills for updates...");
-  const registrations = getAllRegistrations();
+  const registrations = getAllRegistrations(filterToken);
   const messages: { to: string; title: string; body: string; data?: any }[] =
     [];
 
@@ -229,6 +271,7 @@ const checkFollowedBills = async () => {
 
     for (const { billId: rawBillId, subTypes } of followedBills) {
       const billId = rawBillId.replace(/^bill_/, "");
+      const billDisplayName = getBillDisplayName(billId);
       const wantsActions =
         subTypes.includes("all-notications") || subTypes.includes("actions");
       const wantsVoting =
@@ -265,7 +308,7 @@ const checkFollowedBills = async () => {
           for (const action of recentActions) {
             messages.push({
               to: reg.token,
-              title: `${billId.toUpperCase()} had a new action`,
+              title: `${billDisplayName} had a new action`,
               body: action.text,
               data: { billId, notifType: "actions" },
             });
@@ -290,7 +333,7 @@ const checkFollowedBills = async () => {
           for (const action of recentVotes) {
             messages.push({
               to: reg.token,
-              title: `Vote recorded on ${billId.toUpperCase()}`,
+              title: `Vote recorded on ${billDisplayName}`,
               body: action.text,
               data: { billId, notifType: "voting" },
             });
@@ -311,7 +354,7 @@ const checkFollowedBills = async () => {
           if (recentCosponsors.length > 0) {
             messages.push({
               to: reg.token,
-              title: `${billId.toUpperCase()} received a new cosponsor`,
+              title: `${billDisplayName} received a new cosponsor`,
               body: recentCosponsors
                 .map(
                   (c: any) =>
@@ -336,7 +379,7 @@ const checkFollowedBills = async () => {
           if (recentAmendments.length > 0) {
             messages.push({
               to: reg.token,
-              title: `${billId.toUpperCase()} has a new amendment`,
+              title: `${billDisplayName} has a new amendment`,
               body:
                 recentAmendments.length === 1
                   ? `1 new amendment submitted`
@@ -382,11 +425,35 @@ const checkFollowedBills = async () => {
   );
 };
 
+// ── Resolve a stored official name that may be a raw bioguideId ───────────────
+// If the sync previously stored the bioguideId as the name (name lookup failed
+// on device), we recover the real name from the officials-all SQLite cache.
+const BIOGUIDE_RE = /^[A-Z][0-9A-Z]{6}$/;
+
+const resolveOfficialName = (bioguideId: string, storedName: string): string => {
+  if (storedName && !BIOGUIDE_RE.test(storedName)) return storedName;
+  try {
+    const row = db
+      .prepare(`SELECT data FROM congress_cache WHERE cache_key = 'officials-all' LIMIT 1`)
+      .get() as { data: string } | undefined;
+    if (!row) return storedName || bioguideId;
+    const officials: any[] = JSON.parse(row.data)?.officials ?? [];
+    const found = officials.find((o: any) => o.bioguideId === bioguideId);
+    if (!found?.name) return storedName || bioguideId;
+    const n: string = found.name;
+    return n.includes(",")
+      ? n.split(",").reverse().map((s: string) => s.trim()).join(" ")
+      : n;
+  } catch {
+    return storedName || bioguideId;
+  }
+};
+
 // ── Check 3: Activity from followed officials ─────────────────────────────────
 
-const checkFollowedOfficials = async () => {
+const checkFollowedOfficials = async (filterToken?: string) => {
   console.log("Checking followed officials for updates...");
-  const registrations = getAllRegistrations();
+  const registrations = getAllRegistrations(filterToken);
   const messages: { to: string; title: string; body: string; data?: any }[] =
     [];
   const since = getLastChecked();
@@ -401,10 +468,11 @@ const checkFollowedOfficials = async () => {
 
     for (const {
       bioguideId: rawId,
-      name: officialName,
+      name: rawOfficialName,
       subTypes,
     } of followedOfficials) {
       const bioguideId = rawId.replace(/^official_/, "");
+      const officialName = resolveOfficialName(bioguideId, rawOfficialName);
       const wantsSponsored =
         subTypes.includes("all-notications") ||
         subTypes.includes("bills-introduced");
@@ -415,28 +483,46 @@ const checkFollowedOfficials = async () => {
       if (!wantsSponsored && !wantsCosponsored) continue;
 
       try {
+        // Check any recent action on the official's sponsored bills via prewarm cache + bills table.
+        // This covers introductions, votes, passage, signing — any legislative action since yesterday.
         if (wantsSponsored) {
-          const res = await axios.get(
-            `https://api.congress.gov/v3/member/${bioguideId}/sponsored-legislation`,
-            {
-              headers: { "X-Api-Key": process.env.CONGRESS_API_KEY },
-              params: { limit: 10 },
-            },
-          );
-          const recent = (res.data.sponsoredLegislation || []).filter(
-            (b: any) => b.introducedDate >= since,
-          );
-          for (const bill of recent) {
-            messages.push({
-              to: reg.token,
-              title: `${officialName} introduced a new bill`,
-              body: `${bill.type ?? ""}.${bill.number} — ${bill.title}`,
-              data: {
-                billId: `${bill.type?.toLowerCase() ?? ""}${bill.number}`,
-                officialId: bioguideId,
-                notifType: "introduced",
-              },
-            });
+          const cacheRow = db
+            .prepare(`SELECT data FROM congress_cache WHERE cache_key = ?`)
+            .get(`sponsored-${bioguideId}`) as { data: string } | undefined;
+
+          if (cacheRow) {
+            const billIds: string[] = (
+              (JSON.parse(cacheRow.data).legislation ?? []) as any[]
+            )
+              .filter((b) => b.type && b.number)
+              .map((b) => `${b.type.toLowerCase()}${b.number}`);
+
+            if (billIds.length > 0) {
+              const placeholders = billIds.map(() => "?").join(",");
+              const recentBills = db
+                .prepare(
+                  `SELECT bill_id, title, latest_action_text FROM bills
+                   WHERE bill_id IN (${placeholders}) AND latest_action_date >= ?`,
+                )
+                .all(...billIds, since) as {
+                bill_id: string;
+                title: string;
+                latest_action_text: string | null;
+              }[];
+
+              for (const bill of recentBills) {
+                messages.push({
+                  to: reg.token,
+                  title: officialBillTitle(officialName, bill.latest_action_text),
+                  body: bill.title,
+                  data: {
+                    billId: bill.bill_id,
+                    officialId: bioguideId,
+                    notifType: "bill-action",
+                  },
+                });
+              }
+            }
           }
         }
 
@@ -449,18 +535,15 @@ const checkFollowedOfficials = async () => {
             },
           );
           const recent = (res.data.cosponsoredLegislation || []).filter(
-            (b: any) => b.introducedDate >= since,
+            (b: any) => b.introducedDate >= since && b.type && b.number,
           );
           for (const bill of recent) {
+            const billId = `${bill.type.toLowerCase()}${bill.number}`;
             messages.push({
               to: reg.token,
               title: `${officialName} cosponsored a bill`,
-              body: `${bill.type ?? ""}.${bill.number} — ${bill.title}`,
-              data: {
-                billId: `${bill.type?.toLowerCase() ?? ""}${bill.number}`,
-                officialId: bioguideId,
-                notifType: "cosponsored",
-              },
+              body: bill.title ?? "No title",
+              data: { billId, officialId: bioguideId, notifType: "cosponsored" },
             });
           }
         }
@@ -500,6 +583,9 @@ const checkFollowedOfficials = async () => {
     `Sent ${deduped.length} followed official notifications (${messages.length - deduped.length} deduplicated)`,
   );
 };
+
+// ── Pre-warm member legislation cache ─────────────────────────────────────────
+
 
 // ── Main runner ───────────────────────────────────────────────────────────────
 
@@ -564,13 +650,14 @@ const syncRecentBills = async (): Promise<void> => {
 
     const bills = response.data.bills || [];
     const insert = db.prepare(`
-      INSERT INTO bills (bill_id, type, number, title, policy_area, sponsor_state, update_date, latest_action_date, synced_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO bills (bill_id, type, number, title, policy_area, sponsor_state, update_date, latest_action_date, latest_action_text, synced_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(bill_id) DO UPDATE SET
         title = excluded.title,
         sponsor_state = excluded.sponsor_state,
         update_date = excluded.update_date,
         latest_action_date = excluded.latest_action_date,
+        latest_action_text = excluded.latest_action_text,
         synced_at = excluded.synced_at,
         policy_area = COALESCE(excluded.policy_area, bills.policy_area)
     `);
@@ -586,6 +673,7 @@ const syncRecentBills = async (): Promise<void> => {
           bill.sponsors?.[0]?.state ?? null,
           bill.updateDate ?? null,
           bill.latestAction?.actionDate ?? null,
+          bill.latestAction?.text ?? null,
           Date.now(),
         );
       }
@@ -601,16 +689,30 @@ export const runCronJob = async () => {
   db.prepare(
     `DELETE FROM notified_bills WHERE notified_date < date('now', '-3 days')`,
   ).run();
+  // Clean up congress_cache entries older than 48h (covers both TTL tiers)
+  db.prepare(`DELETE FROM congress_cache WHERE cached_at < ?`).run(
+    Date.now() - 48 * 60 * 60 * 1000,
+  );
   console.log(
     "Running daily notification cron job...",
     new Date().toISOString(),
   );
-  await syncRecentBills(); // ← add this line
+  await syncRecentBills();
   await enrichMissingPolicyAreas();
   await checkNewBills();
   await checkFollowedBills();
   await checkFollowedOfficials();
   console.log("Cron job complete.");
+};
+
+export const runCronJobForToken = async (token: string) => {
+  console.log(`Running single-token cron test for ${token}`, new Date().toISOString());
+  await syncRecentBills();
+  await enrichMissingPolicyAreas();
+  await checkNewBills(token);
+  await checkFollowedBills(token);
+  await checkFollowedOfficials(token);
+  console.log("Single-token cron test complete.");
 };
 
 // ── Scheduler — runs every day at 8am and 4pm EST ─────────────────────────────────

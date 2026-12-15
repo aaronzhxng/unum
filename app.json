@@ -2,7 +2,7 @@
   "expo": {
     "name": "Unum",
     "slug": "unum",
-    "version": "1.0.1",
+    "version": "1.0.6",
     "orientation": "portrait",
     "scheme": "unum",
     "userInterfaceStyle": "automatic",
@@ -13,6 +13,7 @@
       "bundleIdentifier": "com.unuminitiative.unum",
       "googleServicesFile": "./GoogleService-Info.plist",
       "icon": "./assets/app_icons/app_icon_ios.png",
+      "buildNumber": "4",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -20,7 +21,7 @@
     "android": {
       "allowBackup": false,
       "googleServicesFile": "./google-services.json",
-      "versionCode": 1,
+      "versionCode": 2,
       "adaptiveIcon": {
         "foregroundImage": "./assets/app_icons/app_icon_android.png",
         "backgroundColor": "#E6F4FE"
@@ -71,7 +72,8 @@
           "color": "#ffffff",
           "defaultChannel": "default"
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,

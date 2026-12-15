@@ -6,21 +6,33 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Newspaper,
   MoreVertical,
   Search,
 } from "lucide-react-native";
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
+  AccessibilityInfo,
   FlatList,
   Image,
+  LayoutChangeEvent,
+  Linking,
   Modal,
-  Platform,
   Pressable,
+  ScrollView,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import DraggableFlatList from "react-native-draggable-flatlist";
 import { useTabBar } from "../context/TabBarContext";
+import { NEWSLETTER_SUBSCRIBE_URL, SOCIAL_LINKS } from "../data/socialLinks";
 import { useTour } from "../context/TourContext";
 import EditOptionsModal from "../global_components/EditOptionsModal";
 import ListSelection from "../global_components/ListSelection";
@@ -30,12 +42,18 @@ import OptionsModal from "../global_components/OptionsModal";
 import SearchModal from "../global_components/SearchModal";
 import { styles as componentStyles } from "../global_styles/styles";
 import { billsService } from "../services/bills";
+import { abbrevBillType } from "../utils/billTypeAbbr";
 import { getBillIcon } from "../utils/billIcons";
 import { getDb } from "../utils/database";
 import { LIST_UPDATED, listEvents } from "../utils/listEvents";
 import { notificationPreferences } from "../utils/notificationPreferences";
 import { ListItem, storage } from "../utils/storage";
 import { syncPreferencesToBackend } from "../utils/syncPreferences";
+import { syncListItemsFromBills } from "../utils/syncListItems";
+import { educationTopics } from "../education_tab/content";
+import FitText from "../global_components/FitText";
+import { roleOptionsFromText } from "../utils/officialTitle";
+import { billTitleLines } from "../utils/billTitleLines";
 type Item = ListItem;
 
 export default function HomeScreen() {
@@ -60,7 +78,9 @@ export default function HomeScreen() {
   };
 
   const [showSearchModal, setShowSearchModal] = useState(false);
+  const [searchInstantOpen, setSearchInstantOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const searchNavigatedAwayRef = useRef(false);
   const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [selectedNotifications, setSelectedNotifications] = useState("My List");
   const [showListSelection, setShowListSelection] = useState(false);
@@ -77,6 +97,24 @@ export default function HomeScreen() {
 
   const [items, setItems] = useState<ListItem[]>([]);
   const [newItemIds, setNewItemIds] = useState<Set<string>>(new Set());
+
+  // Normalise list items into the shape SearchModal expects:
+  // bills get billType/number parsed from id; officials get bioguideId aliased from id.
+  const searchItems = useMemo(
+    () =>
+      items.map((item) => {
+        if (item.type === "bill") {
+          const match = item.id.match(/^([a-z]+)(\d+)$/i);
+          return {
+            ...item,
+            billType: match ? match[1].toUpperCase() : item.id,
+            number: match ? match[2] : "",
+          };
+        }
+        return { ...item, bioguideId: item.id };
+      }),
+    [items],
+  );
 
   const allSelected = items.length > 0 && selectedIds.size === items.length;
 
@@ -295,12 +333,16 @@ export default function HomeScreen() {
 
       setCreatedListName(trimmedName);
       setLists(allLists.map((l) => ({ id: l.id, name: l.name })));
-      setShowNewListProgressModal(true);
       setNewListName("");
       setShowNewListModal(false);
       setPendingItemForNewList(null);
       setPendingEditAction(null);
-      setTimeout(() => showToast(`Added to ${trimmedName}`), 1000);
+      if (itemsForNewList.length > 0) {
+        setShowNewListProgressModal(true);
+        setTimeout(() => showToast(`Added to ${trimmedName}`), 1000);
+      } else {
+        showToast(`Created ${trimmedName}`);
+      }
     }
   };
 
@@ -318,15 +360,6 @@ export default function HomeScreen() {
   };
 
   const [voterCardDismissed, setVoterCardDismissed] = useState(false);
-
-  const dismissVoterCard = () => {
-    const db = getDb();
-    db.runSync(
-      `INSERT INTO meta (key, value) VALUES ('voter_card_dismissed', 'true')
-     ON CONFLICT(key) DO UPDATE SET value = 'true'`,
-    );
-    setVoterCardDismissed(true);
-  };
 
   useEffect(() => {
     refreshLists();
@@ -428,6 +461,7 @@ export default function HomeScreen() {
     React.useCallback(() => {
       // console.log("HomeScreen focused:", Date.now());
       const loadAllLists = async () => {
+        syncListItemsFromBills();
         const db = getDb();
         const row = db.getFirstSync<{ value: string }>(
           `SELECT value FROM meta WHERE key = 'voter_card_dismissed'`,
@@ -462,6 +496,16 @@ export default function HomeScreen() {
         setNewItemIds(new Set());
       };
     }, [selectedList]),
+  );
+
+  useFocusEffect(
+    React.useCallback(() => {
+      if (searchNavigatedAwayRef.current && searchQuery) {
+        searchNavigatedAwayRef.current = false;
+        setSearchInstantOpen(true);
+        setShowSearchModal(true);
+      }
+    }, [searchQuery]),
   );
 
   const { data: featuredData } = useQuery({
@@ -608,203 +652,23 @@ export default function HomeScreen() {
 
       {/* List Content */}
       {items.length === 0 ? (
-        <View style={{ flex: 1 }}>
-          {!voterCardDismissed && <VoterCard onDismiss={dismissVoterCard} />}
-          {!suggestedBillsDismissed &&
-            featuredData?.bills &&
-            featuredData.bills.length > 0 && (
-              <View style={{ marginBottom: 8 }}>
-                <Text
-                  style={{
-                    fontSize: 14,
-                    fontWeight: "500",
-                    color: "#1a1a1a",
-                    marginHorizontal: 16,
-                    marginBottom: 8,
-                    marginTop: 8,
-                  }}
-                >
-                  {(() => {
-                    if (!featuredData?.weekOf) return "Bills of the Week";
-                    const parseDate = (str: string) => {
-                      const [y, m, d] = str.split("-").map(Number);
-                      return new Date(y, m - 1, d);
-                    };
-                    const fmt = (d: Date) =>
-                      d.toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                      });
-                    const start = parseDate(featuredData.weekOf);
-                    const end = featuredData.weekEnd
-                      ? parseDate(featuredData.weekEnd)
-                      : null;
-                    return `Bills of the week (${fmt(start)}${end ? ` – ${fmt(end)}` : ""})`;
-                  })()}
-                </Text>
-                {featuredData.bills.map((bill: any) => (
-                  <View key={bill.billId} style={{ marginBottom: 12 }}>
-                    <Pressable
-                      onPress={() => router.navigate(`/bill/${bill.billId}`)}
-                      style={({ pressed }) => ({
-                        transform: [{ scale: pressed ? 0.98 : 1 }],
-                      })}
-                    >
-                      <View
-                        style={[
-                          componentStyles.officialCard,
-                          {
-                            backgroundColor: "#E8F4FF",
-                            borderWidth: 1,
-                            borderColor: "#008CFF33",
-                            shadowOpacity: 0,
-                            elevation: 0,
-                          },
-                        ]}
-                      >
-                        {/* Left column: badge + icon */}
-                        <View
-                          style={{
-                            alignItems: "center",
-                            flexShrink: 0,
-                            width: 64,
-                            marginRight: 12,
-                          }}
-                        >
-                          <View
-                            style={{
-                              backgroundColor:
-                                POLICY_AREA_COLORS[bill.policyArea] ??
-                                "#008CFF",
-                              borderRadius: 6,
-                              paddingHorizontal: 6,
-                              paddingVertical: 4,
-                              marginBottom: 6,
-                              alignItems: "center",
-                              width: "100%",
-                            }}
-                          >
-                            <Text
-                              style={{
-                                color: "#fff",
-                                fontSize: 12,
-                                fontWeight: "700",
-                              }}
-                              numberOfLines={1}
-                            >
-                              {`${bill.type}.${bill.number}`}
-                            </Text>
-                          </View>
-                          <Image
-                            source={
-                              bill.policyArea
-                                ? getBillIcon(bill.policyArea)
-                                : getBillIcon()
-                            }
-                            style={{ width: 50, height: 50, borderRadius: 6 }}
-                            resizeMode="contain"
-                          />
-                        </View>
-
-                        {/* Right column: info */}
-                        <View
-                          style={{
-                            flex: 1,
-                            alignSelf: "stretch",
-                            justifyContent: "space-between",
-                          }}
-                        >
-                          <View>
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                flexWrap: "nowrap",
-                                marginBottom: 4,
-                              }}
-                            >
-                              {bill.latestActionDate && (
-                                <Text
-                                  style={[
-                                    componentStyles.subtitle,
-                                    { flexShrink: 0 },
-                                  ]}
-                                  numberOfLines={1}
-                                >
-                                  {new Date(
-                                    bill.latestActionDate + "T12:00:00",
-                                  ).toLocaleDateString("en-US", {
-                                    month: "2-digit",
-                                    day: "2-digit",
-                                    year: "numeric",
-                                  })}
-                                </Text>
-                              )}
-                              {bill.policyArea && (
-                                <>
-                                  <Text style={componentStyles.separator}>
-                                    ·
-                                  </Text>
-                                  <Text
-                                    style={{
-                                      fontSize: 12,
-                                      color:
-                                        POLICY_AREA_COLORS[bill.policyArea] ??
-                                        "#008CFF",
-                                      fontWeight: "600",
-                                      flexShrink: 1,
-                                    }}
-                                    numberOfLines={1}
-                                  >
-                                    {bill.policyArea}
-                                  </Text>
-                                </>
-                              )}
-                            </View>
-                            <Text
-                              style={componentStyles.name}
-                              numberOfLines={2}
-                            >
-                              {bill.title}
-                            </Text>
-                          </View>
-                          {bill.latestAction && (
-                            <Text
-                              style={componentStyles.subtitle}
-                              numberOfLines={1}
-                            >
-                              {bill.latestAction}
-                            </Text>
-                          )}
-                        </View>
-                      </View>
-                    </Pressable>
-
-                    {/* Editorial note below the card */}
-                    {bill.note && (
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          color: "#7B7C81",
-                          fontStyle: "italic",
-                          marginTop: 0,
-                          marginLeft: 16,
-                        }}
-                      >
-                        {bill.note}
-                      </Text>
-                    )}
-                  </View>
-                ))}
-              </View>
-            )}
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1 }}
+          showsVerticalScrollIndicator={false}
+        >
+          <HomeCarousel
+            showArticles={!voterCardDismissed}
+            featured={suggestedBillsDismissed ? undefined : featuredData}
+          />
           <View
             style={{
               flex: 1,
               justifyContent: "center",
               alignItems: "center",
               paddingHorizontal: 32,
+              paddingVertical: 32,
               gap: 8,
+              minHeight: 180,
             }}
           >
             <Text style={{ fontSize: 32, marginBottom: 16 }}>📋</Text>
@@ -831,7 +695,7 @@ export default function HomeScreen() {
               matters to you.
             </Text>
           </View>
-        </View>
+        </ScrollView>
       ) : isEditMode ? (
         <DraggableFlatList
           data={items}
@@ -881,208 +745,12 @@ export default function HomeScreen() {
             data={items}
             keyExtractor={(item, index) => item.id || index.toString()}
             contentContainerStyle={componentStyles.listContent}
-            ListHeaderComponent={() => (
-              <View>
-                {!voterCardDismissed && !isEditMode && (
-                  <VoterCard onDismiss={dismissVoterCard} />
-                )}
-                {!suggestedBillsDismissed &&
-                  featuredData?.bills &&
-                  featuredData.bills.length > 0 && (
-                    <View style={{ marginBottom: 8 }}>
-                      <Text
-                        style={{
-                          fontSize: 14,
-                          fontWeight: "500",
-                          color: "#000",
-                          marginHorizontal: 16,
-                          marginBottom: 8,
-                          marginTop: 8,
-                        }}
-                      >
-                        {(() => {
-                          if (!featuredData?.weekOf) return "Bills of the week";
-                          const parseDate = (str: string) => {
-                            const [y, m, d] = str.split("-").map(Number);
-                            return new Date(y, m - 1, d);
-                          };
-                          const fmt = (d: Date) =>
-                            d.toLocaleDateString("en-US", {
-                              month: "short",
-                              day: "numeric",
-                            });
-                          const start = parseDate(featuredData.weekOf);
-                          const end = featuredData.weekEnd
-                            ? parseDate(featuredData.weekEnd)
-                            : null;
-                          return `Bills of the week (${fmt(start)}${end ? ` – ${fmt(end)}` : ""})`;
-                        })()}
-                      </Text>
-                      {featuredData.bills.map((bill: any) => (
-                        <View key={bill.billId} style={{ marginBottom: 12 }}>
-                          <Pressable
-                            onPress={() =>
-                              router.navigate(`/bill/${bill.billId}`)
-                            }
-                            style={({ pressed }) => ({
-                              transform: [{ scale: pressed ? 0.98 : 1 }],
-                            })}
-                          >
-                            <View
-                              style={[
-                                componentStyles.officialCard,
-                                {
-                                  backgroundColor: "#E8F4FF",
-                                  borderWidth: 1,
-                                  borderColor: "#008CFF33",
-                                  shadowOpacity: 0,
-                                  elevation: 0,
-                                },
-                              ]}
-                            >
-                              {/* Left column: badge + icon */}
-                              <View
-                                style={{
-                                  alignItems: "center",
-                                  flexShrink: 0,
-                                  width: 64,
-                                  marginRight: 12,
-                                }}
-                              >
-                                <View
-                                  style={{
-                                    backgroundColor:
-                                      POLICY_AREA_COLORS[bill.policyArea] ??
-                                      "#008CFF",
-                                    borderRadius: 6,
-                                    paddingHorizontal: 6,
-                                    paddingVertical: 4,
-                                    marginBottom: 6,
-                                    alignItems: "center",
-                                    width: "100%",
-                                  }}
-                                >
-                                  <Text
-                                    style={{
-                                      color: "#fff",
-                                      fontSize: 12,
-                                      fontWeight: "700",
-                                    }}
-                                    numberOfLines={1}
-                                  >
-                                    {`${bill.type}.${bill.number}`}
-                                  </Text>
-                                </View>
-                                <Image
-                                  source={
-                                    bill.policyArea
-                                      ? getBillIcon(bill.policyArea)
-                                      : getBillIcon()
-                                  }
-                                  style={{
-                                    width: 50,
-                                    height: 50,
-                                    borderRadius: 6,
-                                  }}
-                                  resizeMode="contain"
-                                />
-                              </View>
-
-                              {/* Right column: info */}
-                              <View
-                                style={{
-                                  flex: 1,
-                                  alignSelf: "stretch",
-                                  justifyContent: "space-between",
-                                }}
-                              >
-                                <View>
-                                  <View
-                                    style={{
-                                      flexDirection: "row",
-                                      alignItems: "center",
-                                      flexWrap: "nowrap",
-                                      marginBottom: 4,
-                                    }}
-                                  >
-                                    {bill.latestActionDate && (
-                                      <Text
-                                        style={[
-                                          componentStyles.subtitle,
-                                          { flexShrink: 0 },
-                                        ]}
-                                        numberOfLines={1}
-                                      >
-                                        {new Date(
-                                          bill.latestActionDate + "T12:00:00",
-                                        ).toLocaleDateString("en-US", {
-                                          month: "2-digit",
-                                          day: "2-digit",
-                                          year: "numeric",
-                                        })}
-                                      </Text>
-                                    )}
-                                    {bill.policyArea && (
-                                      <>
-                                        <Text style={componentStyles.separator}>
-                                          ·
-                                        </Text>
-                                        <Text
-                                          style={{
-                                            fontSize: 12,
-                                            color:
-                                              POLICY_AREA_COLORS[
-                                                bill.policyArea
-                                              ] ?? "#008CFF",
-                                            fontWeight: "600",
-                                            flexShrink: 1,
-                                          }}
-                                          numberOfLines={1}
-                                        >
-                                          {bill.policyArea}
-                                        </Text>
-                                      </>
-                                    )}
-                                  </View>
-                                  <Text
-                                    style={componentStyles.name}
-                                    numberOfLines={2}
-                                  >
-                                    {bill.title}
-                                  </Text>
-                                </View>
-                                {bill.latestAction && (
-                                  <Text
-                                    style={componentStyles.subtitle}
-                                    numberOfLines={1}
-                                  >
-                                    {bill.latestAction}
-                                  </Text>
-                                )}
-                              </View>
-                            </View>
-                          </Pressable>
-
-                          {/* Editorial note below the card */}
-                          {bill.note && (
-                            <Text
-                              style={{
-                                fontSize: 12,
-                                color: "#7B7C81",
-                                fontStyle: "italic",
-                                marginTop: 0,
-                                marginLeft: 16,
-                              }}
-                            >
-                              {bill.note}
-                            </Text>
-                          )}
-                        </View>
-                      ))}
-                    </View>
-                  )}
-              </View>
-            )}
+            ListHeaderComponent={
+              <HomeCarousel
+                showArticles={!voterCardDismissed && !isEditMode}
+                featured={suggestedBillsDismissed ? undefined : featuredData}
+              />
+            }
             renderItem={({ item }) => (
               <Card
                 item={item}
@@ -1274,10 +942,18 @@ export default function HomeScreen() {
       {/* Search Modal */}
       <SearchModal
         isVisible={showSearchModal}
-        onClose={() => setShowSearchModal(false)}
+        skipEntryAnimation={searchInstantOpen}
+        onClose={() => {
+          setSearchInstantOpen(false);
+          setShowSearchModal(false);
+        }}
+        onNavigatingAway={() => {
+          searchNavigatedAwayRef.current = true;
+          setShowSearchModal(false);
+        }}
         onSearch={setSearchQuery}
         searchContext={selectedList}
-        items={items}
+        items={searchItems}
         onItemPress={(item) => {
           if (item.type === "official") {
             router.navigate(`/official/${item.id}`);
@@ -1516,22 +1192,6 @@ const POLICY_AREA_COLORS: Record<string, string> = {
   "Water Resources Development": "#0277BD",
 };
 
-function formatRole(
-  chamber: string,
-  state: string,
-  district?: number | null,
-): string {
-  const threshold = Platform.OS === "ios" ? 32 : 39;
-  if (chamber === "House of Representatives") {
-    const full = `Representative, ${state}${district ? `, District ${district}` : ""}`;
-    const abbr = `Rep, ${state}${district ? `, District ${district}` : ""}`;
-    return full.length > threshold ? abbr : full;
-  }
-  const full = `Senator, ${state}`;
-  const abbr = `Sen, ${state}`;
-  return full.length > threshold + 1 ? abbr : full;
-}
-
 const Card = React.memo(function Card({
   item,
   isEditMode,
@@ -1671,12 +1331,17 @@ const Card = React.memo(function Card({
                     .join(" ")
                 : item.name}
             </Text>
-            <View style={componentStyles.metaRow}>
-              <Text style={componentStyles.subtitle}>{item.party}</Text>
-              <Text style={componentStyles.separator}>·</Text>
-              <Text style={componentStyles.subtitle} numberOfLines={1}>
-                {item.role}
+            <View style={[componentStyles.metaRow, { flexWrap: "nowrap" }]}>
+              <Text style={[componentStyles.subtitle, { flexShrink: 0 }]}>
+                {item.party}
               </Text>
+              <Text style={[componentStyles.separator, { flexShrink: 0 }]}>
+                ·
+              </Text>
+              <FitText
+                style={componentStyles.subtitle}
+                options={roleOptionsFromText(item.role ?? "")}
+              />
               {item.update ? (
                 <>
                   <Text style={componentStyles.separator}>·</Text>
@@ -1701,7 +1366,7 @@ const Card = React.memo(function Card({
                   backgroundColor:
                     POLICY_AREA_COLORS[(item as any).policyArea] ?? "#008CFF",
                   borderRadius: 6,
-                  paddingHorizontal: 6,
+                  paddingHorizontal: 4,
                   paddingVertical: 4,
                   marginBottom: 6,
                   alignItems: "center",
@@ -1711,10 +1376,13 @@ const Card = React.memo(function Card({
                 <Text
                   style={{ color: "#fff", fontSize: 12, fontWeight: "700" }}
                   numberOfLines={1}
+                  // Long numbers like HR.10035 shrink slightly instead of cutting off
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
                 >
                   {item.id?.replace(
                     /^([a-zA-Z]+)(\d+)$/,
-                    (_, t, n) => `${t.toUpperCase()}.${n}`,
+                    (_, t, n) => `${abbrevBillType(t)}.${n}`,
                   ) ?? item.name}{" "}
                 </Text>
               </View>
@@ -1794,7 +1462,10 @@ const Card = React.memo(function Card({
                   )}
                 </View>
                 {/* Descriptive title only — strip the HR.123 prefix */}
-                <Text style={componentStyles.name} numberOfLines={2}>
+                <Text
+                  style={componentStyles.name}
+                  numberOfLines={billTitleLines()}
+                >
                   {item.name?.includes(" - ")
                     ? item.name.split(" - ").slice(1).join(" - ")
                     : item.name}
@@ -1815,113 +1486,819 @@ const Card = React.memo(function Card({
   );
 });
 
-function VoterCard({ onDismiss }: { onDismiss: () => void }) {
+type HomeArticle = {
+  topicId: string;
+  topicIcon: any;
+  subtopic: (typeof educationTopics)[number]["subtopics"][number];
+};
+
+// The topic with its own slide above "Today's Article". Like that slide, it
+// moves to the topic's next article every 12 hours.
+const FEATURED_TOPIC_ID = "midterms-2026";
+const FEATURED_TOPIC = educationTopics.find((t) => t.id === FEATURED_TOPIC_ID);
+
+const articleSlot = () => Math.floor(Date.now() / (12 * 60 * 60 * 1000));
+
+const featuredArticle = (): HomeArticle | undefined => {
+  if (!FEATURED_TOPIC?.subtopics.length) return undefined;
+  const subtopics = FEATURED_TOPIC.subtopics;
+  return {
+    topicId: FEATURED_TOPIC.id,
+    topicIcon: FEATURED_TOPIC.icon,
+    subtopic: subtopics[articleSlot() % subtopics.length],
+  };
+};
+
+// "Bills of the week" and "(Nov 2 – Nov 8)", from the featured bills' dates.
+// The dates go on a second line when they don't fit beside it.
+const billsHeading = (featured: any): { title: string; detail?: string } => {
+  if (!featured?.weekOf) return { title: "Bills of the week" };
+  const parseDate = (str: string) => {
+    const [y, m, d] = str.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const fmt = (d: Date) =>
+    d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const start = parseDate(featured.weekOf);
+  const end = featured.weekEnd ? parseDate(featured.weekEnd) : null;
+  return {
+    title: "Bills of the week",
+    detail: `(${fmt(start)}${end ? ` – ${fmt(end)}` : ""})`,
+  };
+};
+
+// The article shown under "Today's Article", changing every 12 hours
+const todaysArticle = (): HomeArticle => {
+  const allSubtopics: HomeArticle[] = educationTopics
+    .filter(
+      (t) => t.id !== "elections-voting" && t.id !== "us-history-foundations",
+    )
+    .flatMap((t) =>
+      t.subtopics.map((s) => ({
+        topicId: t.id,
+        topicIcon: t.icon,
+        subtopic: s,
+      })),
+    )
+    // Has its own slide, so it shouldn't come up in the rotation too
+    .filter((a) => a.topicId !== FEATURED_TOPIC_ID);
+  return allSubtopics[articleSlot() % allSubtopics.length];
+};
+
+type CardSize = {
+  minHeight: number;
+  onLayout: (event: LayoutChangeEvent) => void;
+};
+
+const CAROUSEL_MS = 6000;
+const DOTS_WIDTH = 56;
+const CAROUSEL_TITLE = {
+  fontSize: 14,
+  lineHeight: 18,
+  fontWeight: "500" as const,
+  color: "#1a1a1a",
+};
+
+// The cards at the top of the home page, one at a time, with the position dots
+// across from the title. Every card matches the tallest. Below it, a slide has
+// its description, or a gray line in the same space, centered, when it has none.
+function HomeCarousel({
+  showArticles,
+  featured,
+}: {
+  showArticles: boolean;
+  featured?: any;
+}) {
   const router = useRouter();
-  const [showMenu, setShowMenu] = useState(false);
+  const { width: screenWidth, fontScale } = useWindowDimensions();
+  // The page has side padding, so a slide is narrower than the screen
+  const [width, setWidth] = useState(screenWidth - 32);
+  const { activeTab } = useTabBar();
+  const scrollRef = useRef<ScrollView>(null);
+  const [index, setIndex] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [focused, setFocused] = useState(true);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [cardHeight, setCardHeight] = useState(0);
+  // The slide whose description is opened past four lines
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  // On small screens or with large text, a title may not fit beside the
+  // dots. First the dates move to a second line, on every slide so the cards
+  // stay level, then the dots go on their own line below the titles.
+  const [detailBelow, setDetailBelow] = useState(false);
+  const [dotsBelow, setDotsBelow] = useState(false);
+  const [titleHeight, setTitleHeight] = useState(18);
+  useEffect(() => {
+    setDetailBelow(false);
+    setDotsBelow(false);
+  }, [width, fontScale]);
+
+  const slides = useMemo(() => {
+    const list: {
+      key: string;
+      title: string;
+      // Shown after the title, or on a line of its own when they don't fit
+      detail?: string;
+      card: (size: CardSize) => React.ReactNode;
+      description?: string;
+    }[] = [];
+    if (showArticles) {
+      const featuredNow = featuredArticle();
+      if (featuredNow) {
+        list.push({
+          key: "featured-article",
+          title: FEATURED_TOPIC!.title,
+          card: (size) => <ArticleCard article={featuredNow} size={size} />,
+        });
+      }
+      list.push({
+        key: "article",
+        title: "Today's Article",
+        card: (size) => <ArticleCard article={todaysArticle()} size={size} />,
+      });
+    }
+    for (const bill of featured?.bills ?? []) {
+      list.push({
+        key: bill.billId,
+        ...billsHeading(featured),
+        card: (size) => (
+          <FeaturedBillCard bill={bill} router={router} size={size} />
+        ),
+        description: bill.note,
+      });
+    }
+    // Last, an invitation to the newsletter and to follow Unum
+    if (showArticles) {
+      list.push({
+        key: "newsletter",
+        title: "Congress Weekly",
+        card: (size) => <NewsletterCard size={size} />,
+      });
+      list.push({
+        key: "follow",
+        title: "Follow our socials",
+        card: (size) => <FollowCard size={size} />,
+      });
+    }
+    return list;
+  }, [showArticles, featured, router]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
+  }, []);
+
+  const cardSize: CardSize = {
+    minHeight: cardHeight,
+    onLayout: (event) => {
+      const { height } = event.nativeEvent.layout;
+      setCardHeight((tallest) => Math.max(tallest, height));
+    },
+  };
+
+  const count = slides.length;
+  const current = count ? Math.min(index, count - 1) : 0;
+
+  // The slides wrap around: a copy of the last sits before the first, and a
+  // copy of the first after the last. Landing on a copy jumps, without
+  // animating, to the slide it copies.
+  const loops = count > 1;
+  const pages = loops ? [slides[count - 1], ...slides, slides[0]] : slides;
+  const lead = loops ? 1 : 0;
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (jumpTimer.current) clearTimeout(jumpTimer.current);
+    },
+    [],
+  );
+  const showPage = (page: number, animated: boolean) =>
+    scrollRef.current?.scrollTo({ x: page * width, animated });
+  const onPageSettled = (page: number) => {
+    if (!loops) return setIndex(page);
+    if (page <= 0) {
+      setIndex(count - 1);
+      showPage(count, false);
+    } else if (page >= count + 1) {
+      setIndex(0);
+      showPage(1, false);
+    } else {
+      setIndex(page - 1);
+    }
+  };
+
+  // Stops while off screen or being swiped, and for people who asked for less
+  // motion, who can still swipe
+  useEffect(() => {
+    // Also stays put while someone reads an opened description
+    if (
+      count < 2 ||
+      !focused ||
+      activeTab !== 0 ||
+      dragging ||
+      reduceMotion ||
+      expandedKey
+    )
+      return;
+    const timer = setTimeout(() => {
+      // From the last slide, on to the copy of the first, then quietly back
+      // to the real one once the slide has finished
+      showPage(current + 1 + lead, true);
+      setIndex((current + 1) % count);
+      if (current === count - 1) {
+        jumpTimer.current = setTimeout(() => showPage(lead, false), 600);
+      }
+    }, CAROUSEL_MS);
+    return () => clearTimeout(timer);
+  }, [
+    current,
+    count,
+    focused,
+    activeTab,
+    dragging,
+    reduceMotion,
+    width,
+    expandedKey,
+  ]);
+
+  if (count === 0) return null;
 
   return (
+    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        onScrollBeginDrag={() => {
+          if (jumpTimer.current) clearTimeout(jumpTimer.current);
+          setDragging(true);
+        }}
+        onScrollEndDrag={() => setDragging(false)}
+        onMomentumScrollEnd={(event) =>
+          onPageSettled(Math.round(event.nativeEvent.contentOffset.x / width))
+        }
+        // Starts on the first real slide, and stays on the same slide when
+        // the width or the slides change
+        onContentSizeChange={() => showPage(current + lead, false)}
+      >
+        {pages.map((slide, page) => (
+          <View
+            key={
+              loops && page === 0
+                ? `${slide.key}-before`
+                : loops && page === count + 1
+                  ? `${slide.key}-after`
+                  : slide.key
+            }
+            style={{ width }}
+          >
+            <View
+              onLayout={(event) =>
+                setTitleHeight(event.nativeEvent.layout.height)
+              }
+              style={{
+                // Lines up with the list name in the header above
+                marginLeft: componentStyles.header.marginLeft,
+                marginRight: dotsBelow ? 16 : 16 + DOTS_WIDTH,
+                // Room for the dots' own line
+                marginBottom: dotsBelow ? 20 : 8,
+                marginTop: 8,
+              }}
+            >
+              <Text
+                // Left free to wrap until checked, so a title too long for
+                // its space shows up as more than one line
+                numberOfLines={dotsBelow ? 1 : undefined}
+                onTextLayout={(event) => {
+                  if (dotsBelow || event.nativeEvent.lines.length < 2) return;
+                  if (slide.detail && !detailBelow) setDetailBelow(true);
+                  else if (count > 1) setDotsBelow(true);
+                }}
+                style={CAROUSEL_TITLE}
+              >
+                {slide.detail && !detailBelow
+                  ? `${slide.title} ${slide.detail}`
+                  : slide.title}
+              </Text>
+              {detailBelow && (
+                // A blank line on slides without dates keeps the cards level
+                <Text numberOfLines={1} style={CAROUSEL_TITLE}>
+                  {slide.detail ?? " "}
+                </Text>
+              )}
+            </View>
+            {slide.card(cardSize)}
+            <View style={{ flex: 1, minHeight: 24, justifyContent: "center" }}>
+              {slide.description ? (
+                <SlideDescription
+                  text={slide.description}
+                  expanded={expandedKey === slide.key}
+                  onToggle={() =>
+                    setExpandedKey((k) => (k === slide.key ? null : slide.key))
+                  }
+                />
+              ) : (
+                <View style={{ height: 1, backgroundColor: "#e0e0e0" }} />
+              )}
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+      {count > 1 && (
+        <View
+          pointerEvents="none"
+          // The page's background color, so titles disappear behind the dots
+          // as they slide past, all the way to the carousel's edge
+          style={{
+            position: "absolute",
+            top: dotsBelow ? 8 + titleHeight + 4 : 8,
+            right: 0,
+            height: dotsBelow ? 8 : 18,
+            paddingLeft: 8,
+            paddingRight: 16,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            backgroundColor: "#fafafa",
+          }}
+        >
+          {slides.map((slide, i) => (
+            <View
+              key={slide.key}
+              style={{
+                width: i === current ? 16 : 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: i === current ? "#008CFF" : "#e0e0e0",
+              }}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const DESCRIPTION_LINES = 4;
+const DESCRIPTION_STYLE = {
+  fontSize: 12,
+  color: "#7B7C81",
+  fontStyle: "italic" as const,
+};
+
+// A featured bill's note, cut at four lines with "See more" so the space
+// under the other slides, which have none, stays modest. Opening it makes
+// every slide that much taller, since they share one height.
+function SlideDescription({
+  text,
+  expanded,
+  onToggle,
+}: {
+  text: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  // The note's lines at full length, measured out of sight
+  const [lines, setLines] = useState<string[] | null>(null);
+  const long = !!lines && lines.length > DESCRIPTION_LINES;
+
+  // The first four lines, the last trimmed to leave room for "… See more"
+  const shortened = useMemo(() => {
+    if (!lines || !long) return text;
+    const kept = lines.slice(0, DESCRIPTION_LINES);
+    const last = kept[DESCRIPTION_LINES - 1].replace(/\s+$/, "");
+    const room = Math.max(0, last.length - "… See more".length - 2);
+    kept[DESCRIPTION_LINES - 1] = last.slice(0, room).replace(/\s+\S*$/, "");
+    return kept.join("").replace(/\s+$/, "");
+  }, [lines, long, text]);
+
+  const link = { color: "#008CFF", fontStyle: "normal" as const };
+
+  return (
+    <View style={{ marginHorizontal: 16, marginVertical: 8 }}>
+      {/* The whole note, laid out at the same width to count its lines.
+          First, so it sits under the visible note, and it ignores touches. */}
+      <View
+        pointerEvents="none"
+        style={{ position: "absolute", left: 0, right: 0, top: 0, opacity: 0 }}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        <Text
+          style={DESCRIPTION_STYLE}
+          onTextLayout={(e) => {
+            const next = e.nativeEvent.lines.map((line) => line.text);
+            setLines((prev) =>
+              prev && prev.join("\n") === next.join("\n") ? prev : next,
+            );
+          }}
+        >
+          {text}
+        </Text>
+      </View>
+      {/* A long note opens and closes with a tap anywhere on it */}
+      {expanded || !long ? (
+        <Text style={DESCRIPTION_STYLE} onPress={long ? onToggle : undefined}>
+          {text}
+          {long && <Text style={link}> See less</Text>}
+        </Text>
+      ) : (
+        <Text
+          style={DESCRIPTION_STYLE}
+          numberOfLines={DESCRIPTION_LINES}
+          onPress={onToggle}
+          accessibilityRole="button"
+          accessibilityHint="Shows the whole note"
+        >
+          {shortened}… <Text style={link}>See more</Text>
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function FeaturedBillCard({
+  bill,
+  router,
+  size,
+}: {
+  bill: any;
+  router: any;
+  size: CardSize;
+}) {
+  return (
     <Pressable
-      onPress={() => router.navigate("/voter-registration" as any)}
+      onPress={() => router.navigate(`/bill/${bill.billId}`)}
       style={({ pressed }) => ({
         transform: [{ scale: pressed ? 0.98 : 1 }],
-        // marginHorizontal: 16,
-        marginTop: 8,
-        marginBottom: 12,
-        backgroundColor: "#E8F4FF",
-        borderRadius: 16,
-        padding: 16,
-        borderWidth: 1,
-        borderColor: "#008CFF33",
       })}
     >
       <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-        }}
+        style={[
+          componentStyles.officialCard,
+          {
+            backgroundColor: "#E8F4FF",
+            borderWidth: 1,
+            borderColor: "#008CFF33",
+            shadowOpacity: 0,
+            elevation: 0,
+          },
+          { marginBottom: 0, minHeight: size.minHeight },
+        ]}
+        onLayout={size.onLayout}
       >
-        <View style={{ flex: 1, flexDirection: "row" }}>
+        {/* Left column: badge + icon */}
+        <View
+          style={{
+            alignItems: "center",
+            flexShrink: 0,
+            width: 64,
+            marginRight: 12,
+          }}
+        >
           <View
             style={{
-              width: 64,
-              // height: 64,
-              justifyContent: "center",
+              backgroundColor: POLICY_AREA_COLORS[bill.policyArea] ?? "#008CFF",
+              borderRadius: 6,
+              paddingHorizontal: 4,
+              paddingVertical: 4,
+              marginBottom: 6,
               alignItems: "center",
-              marginRight: 12,
+              width: "100%",
             }}
           >
-            <Text style={{ fontSize: 24 }}>🗳️</Text>
-          </View>
-          <View style={{ flexDirection: "column", maxWidth: 300 }}>
             <Text
               style={{
-                fontSize: 16,
+                color: "#fff",
+                fontSize: 12,
                 fontWeight: "700",
-                color: "#1a1a1a",
+              }}
+              numberOfLines={1}
+              // Long numbers like HR.10035 shrink slightly instead of cutting off
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              {`${abbrevBillType(bill.type)}.${bill.number}`}
+            </Text>
+          </View>
+          <Image
+            source={
+              bill.policyArea ? getBillIcon(bill.policyArea) : getBillIcon()
+            }
+            style={{ width: 50, height: 50, borderRadius: 6 }}
+            resizeMode="contain"
+          />
+        </View>
+
+        {/* Right column: info */}
+        <View
+          style={{
+            flex: 1,
+            alignSelf: "stretch",
+            justifyContent: "space-between",
+          }}
+        >
+          <View>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                flexWrap: "nowrap",
                 marginBottom: 4,
               }}
             >
-              Are you registered to vote?
-            </Text>
-            <Text style={{ fontSize: 13, color: "#535353", lineHeight: 18 }}>
-              Your vote shapes who makes the laws you're tracking.
+              {bill.latestActionDate && (
+                <Text
+                  style={[componentStyles.subtitle, { flexShrink: 0 }]}
+                  numberOfLines={1}
+                >
+                  {new Date(
+                    bill.latestActionDate + "T12:00:00",
+                  ).toLocaleDateString("en-US", {
+                    month: "2-digit",
+                    day: "2-digit",
+                    year: "numeric",
+                  })}
+                </Text>
+              )}
+              {bill.policyArea && (
+                <>
+                  <Text style={componentStyles.separator}>·</Text>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: POLICY_AREA_COLORS[bill.policyArea] ?? "#008CFF",
+                      fontWeight: "600",
+                      flexShrink: 1,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {bill.policyArea}
+                  </Text>
+                </>
+              )}
+            </View>
+            <Text style={componentStyles.name} numberOfLines={billTitleLines()}>
+              {bill.title}
             </Text>
           </View>
+          {bill.latestAction && (
+            <Text style={componentStyles.subtitle} numberOfLines={1}>
+              {bill.latestAction}
+            </Text>
+          )}
         </View>
-        {/* <Pressable
-          onPress={(e) => {
-            e.stopPropagation();
-            setShowMenu(true);
-          }}
-          style={{ padding: 4, marginLeft: 8 }}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        >
-          <MoreVertical size={18} color="#7B7C81" />
-        </Pressable> */}
       </View>
+    </Pressable>
+  );
+}
 
-      <Modal
-        visible={showMenu}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowMenu(false)}
-        statusBarTranslucent
+// The look the carousel's article cards share: light blue, an image on the
+// left, text on the right
+const PROMO_CARD = [
+  componentStyles.officialCard,
+  {
+    backgroundColor: "#E8F4FF",
+    borderWidth: 1,
+    borderColor: "#008CFF33",
+    shadowOpacity: 0,
+    elevation: 0,
+    marginBottom: 0,
+  },
+];
+const PROMO_SIDE = {
+  width: 64,
+  height: 50,
+  marginRight: 12,
+  flexShrink: 0,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const PROMO_TITLE = {
+  fontSize: 15,
+  fontWeight: "600" as const,
+  color: "#1a1a1a",
+  marginBottom: 4,
+};
+
+// Opens the newsletter's subscribe form on the website
+function NewsletterCard({ size }: { size: CardSize }) {
+  return (
+    <Pressable
+      onPress={() => Linking.openURL(NEWSLETTER_SUBSCRIBE_URL)}
+      accessibilityRole="link"
+      accessibilityLabel="Subscribe to Congress Weekly, our free newsletter"
+      style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.98 : 1 }] })}
+    >
+      <View
+        style={[PROMO_CARD, { minHeight: size.minHeight }]}
+        onLayout={size.onLayout}
       >
-        <Pressable style={{ flex: 1 }} onPress={() => setShowMenu(false)}>
+        <View style={PROMO_SIDE}>
           <View
             style={{
-              position: "absolute",
-              right: 24,
-              top: 120,
-              backgroundColor: "#fff",
-              borderRadius: 12,
-              padding: 4,
-              shadowColor: "#1a1a1a",
-              shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: 0.12,
-              shadowRadius: 12,
-              elevation: 8,
+              width: 50,
+              height: 50,
+              borderRadius: 25,
+              backgroundColor: "#008CFF",
+              alignItems: "center",
+              justifyContent: "center",
             }}
           >
-            <Pressable
-              onPress={() => {
-                setShowMenu(false);
-                onDismiss();
-              }}
-              style={({ pressed }) => ({
-                paddingHorizontal: 16,
-                paddingVertical: 12,
-                opacity: pressed ? 0.7 : 1,
-              })}
-            >
-              <Text style={{ fontSize: 15, color: "#FF3B30" }}>
-                Hide this card
-              </Text>
-            </Pressable>
+            <Newspaper size={26} color="#fff" />
           </View>
-        </Pressable>
-      </Modal>
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={PROMO_TITLE} numberOfLines={2}>
+            Free newsletter, every Monday
+          </Text>
+          <Text
+            style={{ fontSize: 13, color: "#535353", lineHeight: 18 }}
+            numberOfLines={2}
+          >
+            What Congress did last week, in plain English.
+          </Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+// Each icon opens that account, in its own app when it's installed; the rest
+// of the card opens Tips & Resources, which lists every account
+const FOLLOW_ON_CARD = [
+  "TikTok",
+  "YouTube",
+  "Instagram",
+  "X",
+  "Threads",
+  "Bluesky",
+  "LinkedIn",
+];
+// The least space between icons; any more width spreads them further apart
+const FOLLOW_MIN_GAP = 10;
+// Space before the first icon and after the last
+const FOLLOW_INSET = 12;
+function FollowCard({ size }: { size: CardSize }) {
+  const router = useRouter();
+  // The slide's label above the card names it, so the card holds only the
+  // icons: one row across the card, inset a little from its edges, evenly
+  // spaced and centered top to bottom. They're as large as fits, up to 36px
+  // (as small as 18px on the narrowest phones). A second row would make every
+  // slide taller, since the carousel's cards share one height.
+  const [rowWidth, setRowWidth] = useState(0);
+  const count = FOLLOW_ON_CARD.length;
+  const iconSize = rowWidth
+    ? Math.max(
+        18,
+        Math.min(
+          36,
+          Math.floor(
+            (rowWidth - FOLLOW_INSET * 2 - FOLLOW_MIN_GAP * (count - 1)) /
+              count,
+          ),
+        ),
+      )
+    : 36;
+  return (
+    <Pressable
+      onPress={() => router.push("/tips" as any)}
+      accessibilityRole="button"
+      accessibilityLabel="Follow Unum on social media"
+      style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.98 : 1 }] })}
+    >
+      <View
+        style={[
+          PROMO_CARD,
+          {
+            minHeight: size.minHeight,
+            flexDirection: "column",
+            alignItems: "stretch",
+            justifyContent: "center",
+          },
+        ]}
+        onLayout={size.onLayout}
+      >
+        <View
+          onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            // Room before the first icon and after the last, so the row
+            // doesn't run to the card's edges
+            paddingHorizontal: FOLLOW_INSET,
+          }}
+        >
+          {SOCIAL_LINKS.filter((s) => FOLLOW_ON_CARD.includes(s.label))
+            .sort(
+              (a, b) =>
+                FOLLOW_ON_CARD.indexOf(a.label) -
+                FOLLOW_ON_CARD.indexOf(b.label),
+            )
+            .map((s) => (
+              <Pressable
+                key={s.label}
+                onPress={() => Linking.openURL(s.url)}
+                hitSlop={6}
+                accessibilityRole="link"
+                accessibilityLabel={`Unum on ${s.label}`}
+                style={({ pressed }) => ({
+                  transform: [{ scale: pressed ? 0.85 : 1 }],
+                })}
+              >
+                <Image
+                  source={s.icon}
+                  style={{ width: iconSize, height: iconSize }}
+                  resizeMode="contain"
+                />
+              </Pressable>
+            ))}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+function ArticleCard({
+  article: current,
+  title,
+  size,
+}: {
+  article: HomeArticle;
+  title?: string;
+  size: CardSize;
+}) {
+  const router = useRouter();
+
+  return (
+    <Pressable
+      onPress={() =>
+        router.navigate(
+          `/education_tab/${current.topicId}/${current.subtopic.id}` as any,
+        )
+      }
+      style={({ pressed }) => ({
+        transform: [{ scale: pressed ? 0.98 : 1 }],
+      })}
+    >
+      <View
+        style={[
+          componentStyles.officialCard,
+          {
+            backgroundColor: "#E8F4FF",
+            borderWidth: 1,
+            borderColor: "#008CFF33",
+            shadowOpacity: 0,
+            elevation: 0,
+          },
+          { marginBottom: 0, minHeight: size.minHeight },
+        ]}
+        onLayout={size.onLayout}
+      >
+        <View
+          style={{
+            width: 64,
+            height: 50,
+            marginRight: 12,
+            flexShrink: 0,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Image
+            source={current.subtopic.icon ?? current.topicIcon}
+            style={{ width: 50, height: 50 }}
+            resizeMode="contain"
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={{
+              fontSize: 15,
+              fontWeight: "600",
+              color: "#1a1a1a",
+              marginBottom: 4,
+            }}
+            numberOfLines={2}
+          >
+            {title ?? current.subtopic.title}
+          </Text>
+          <Text
+            style={{ fontSize: 13, color: "#535353", lineHeight: 18 }}
+            numberOfLines={2}
+          >
+            {current.subtopic.summary}
+          </Text>
+        </View>
+      </View>
     </Pressable>
   );
 }
