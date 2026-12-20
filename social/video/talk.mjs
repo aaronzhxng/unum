@@ -624,8 +624,10 @@ const mix = path.join(OUT, "audio", "mix.wav");
   let graph = parts.map((p, j) => `${p.label}[x${j}]`).join(";");
   const sum = (from, to, out, extra = "") =>
     to > from ? `;${parts.slice(from, to).map((_, j) => `[x${from + j}]`).join("")}amix=inputs=${to - from}:normalize=0${extra}[${out}]` : "";
-  graph += sum(0, nVoice, "voice", ",loudnorm=I=-14:TP=-1.5:LRA=11");
-  graph += sum(nVoice, parts.length, "fx");
+  // Each track is padded to the full length: amix can otherwise stop taking
+  // the voice once the shorter effects track runs out, which cut the sign-off
+  graph += sum(0, nVoice, "voice", `,loudnorm=I=-14:TP=-1.5:LRA=11,apad=whole_dur=${secs}`);
+  graph += sum(nVoice, parts.length, "fx", `,apad=whole_dur=${secs}`);
   const beds = [nVoice ? "[voice]" : "", parts.length > nVoice ? "[fx]" : ""].filter(Boolean);
   if (MUSIC) {
     inputs.push("-stream_loop", "-1", "-i", MUSIC);

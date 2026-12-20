@@ -272,9 +272,9 @@ export default {
     },
     {
       say: "We explain bills like this every week. Find them all at unuminitiative.com.",
-      note: "Shared sign-off: uses the permitting video's clip.",
-      clip: "hr2347-permitting/15",
+      note: "Voice only, over the end card. Record it with the rest of the take.",
       outro: true,
+      url: "unuminitiative.com",
       head: "Congress Weekly",
       sub: "Every major bill that moved, in plain English. Free, every Monday.",
     },
