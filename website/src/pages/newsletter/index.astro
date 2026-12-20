@@ -125,7 +125,9 @@ const formatDate = (date: Date) =>
     font-weight: 600;
     line-height: 1.25;
     letter-spacing: -0.015em;
-    text-wrap: balance;
+    /* Lines run the full width; balancing broke them early, leaving a gap
+       on the right */
+    text-wrap: pretty;
   }
 
   .read {
